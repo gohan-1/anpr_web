@@ -8,7 +8,7 @@
 SHELL    := /bin/bash
 ROOT     := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 VENV     ?= $(abspath $(ROOT)/../.venv)
-FRONTEND ?= $(abspath $(ROOT)/../Frontend)
+FRONTEND ?= $(abspath $(ROOT)/Frontend)
 PY       := $(VENV)/bin/python
 MANAGE   := cd $(ROOT)/web && $(PY) manage.py
 SERVICES := $(ROOT)/scripts/services.sh

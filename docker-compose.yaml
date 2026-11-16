@@ -66,7 +66,7 @@ services:
     restart: unless-stopped
 
   frontend:                               # the React web app, served by nginx; /api goes to django-api
-    build: ../Frontend
+    build: ./Frontend
     image: anpr-frontend:latest
     ports:
       - "127.0.0.1:8080:80"
