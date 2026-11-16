@@ -1,0 +1,65 @@
+import { NavLink, Outlet, Route, Routes } from "react-router-dom";
+import { RequireAuth, useAuth } from "./auth.tsx";
+import Login from "./pages/Login.jsx";
+import Dashboard from "./pages/Dashboard.jsx";
+import Folders from "./pages/Folders.jsx";
+import Review from "./pages/Review.jsx";
+import Bots from "./pages/Bots.jsx";
+import Pipeline from "./pages/Pipeline.jsx";
+import EnvBadge, { ReadOnlyBanner } from "./components/EnvBadge.jsx";
+import Icon from "./components/Icon.jsx";
+
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route element={<RequireAuth><Layout /></RequireAuth>}>
+        <Route index element={<Dashboard />} />
+        <Route path="pipeline" element={<Pipeline />} />
+        <Route path="folders" element={<Folders />} />
+        <Route path="folders/:id" element={<Review />} />
+        <Route path="review" element={<Review />} />
+        <Route path="bots" element={<Bots />} />
+      </Route>
+    </Routes>
+  );
+}
+
+const NAV = [
+  { to: "/", label: "Overview", icon: "home", end: true },
+  { to: "/pipeline", label: "Pipeline", icon: "flow" },
+  { to: "/folders", label: "Folders", icon: "folder" },
+  { to: "/bots", label: "Bots", icon: "bot" },
+  // Review hidden: decisions are switched off, bots only read and save OCR results.
+];
+
+function Layout() {
+  const { username, logout } = useAuth();
+
+  return (
+    <div className="shell">
+      <aside className="side">
+        <NavLink to="/" className="brand">Plate check</NavLink>
+        <EnvBadge />
+        <nav className="sidenav" aria-label="Main">
+          {NAV.map((n) => (
+            <NavLink key={n.to} to={n.to} end={n.end}>
+              <Icon name={n.icon} /> <span>{n.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+        <div className="side__foot">
+          <span className="who" title="Signed in as">
+            <Icon name="user" /> {username}
+          </span>
+          <button className="linkbtn" onClick={logout}>Sign out</button>
+        </div>
+      </aside>
+      <main className="page">
+        <ReadOnlyBanner />
+        <Outlet />
+      </main>
+    </div>
+  );
+}
