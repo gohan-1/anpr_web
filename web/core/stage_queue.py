@@ -20,12 +20,12 @@ below; when Redis or Kafka replaces PostgreSQL later, only THIS file changes.
 from datetime import timedelta
 
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Count, F, Sum
+from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
 
 from pipeline.stages import IMAGE_FINISHED, STAGES
 
-from .models import IntakeFolder, IntakeImage, StageMinute, StageSettings
+from .models import Bot, IntakeFolder, IntakeImage, StageMinute, StageSettings
 
 # Settings the Pipeline page may change, with their allowed range. Everything else in
 # settings.yaml "stages:" can only be changed in the file.
@@ -117,7 +117,17 @@ def skip_switched_off() -> int:
         if not is_enabled(name):
             s = STAGES[name]
             moved += model_of(name).objects.filter(stage=s.waits_in).update(stage=s.goes_to)
+    if moved:
+        _send_ready_to_ocr()
     return moved
+
+
+def _send_ready_to_ocr() -> None:
+    """Images just skipped preprocessing: with OCR on Kafka, their folders are ready now."""
+    from pipeline.config import stage_mode
+    if stage_mode("ocr") == "kafka":
+        from .kafka_bridge import publish_ready_safely     # only needs Kafka when OCR uses it
+        publish_ready_safely()
 
 
 def first_image_stage() -> str:
@@ -152,6 +162,38 @@ def take(stage: str, bot: str, size: int) -> list:
         Model.objects.filter(id__in=ids, stage=s.waits_in).update(
             stage=s.working, taken_by=bot, taken_at=timezone.now(), attempts=F("attempts") + 1)
     return list(Model.objects.filter(id__in=ids, stage=s.working, taken_by=bot).order_by("priority", "id"))
+
+
+def take_folder_images(stage: str, bot: str, folder_id: int, stuck_after_minutes: float) -> list:
+    """Kafka mode: the bot got a message for ONE folder. Takes that folder's images that still
+    need this stage: waiting ones, ones this bot held before, and ones held by a DEAD bot (it
+    has no recent heartbeat, or has held them longer than stuck_after_minutes). Images already
+    finished, or being worked on by a live bot, are left alone."""
+    from pipeline.config import load_config
+    s = STAGES[stage]
+    now = timezone.now()
+    held = IntakeImage.objects.filter(folder_id=folder_id, stage=s.working).exclude(taken_by=bot)
+    holders = set(held.values_list("taken_by", flat=True))
+    alive_since = now - timedelta(seconds=load_config()["bots"]["stale_after_seconds"])
+    alive = set(Bot.objects.filter(name__in=holders, last_heartbeat__gte=alive_since).values_list("name", flat=True))
+    takeable = (Q(stage=s.waits_in) | Q(stage=s.working, taken_by=bot)
+                | Q(stage=s.working, taken_by__in=holders - alive)
+                | Q(stage=s.working, taken_at__lt=now - timedelta(minutes=stuck_after_minutes)))
+    with transaction.atomic():
+        line = IntakeImage.objects.filter(takeable, folder_id=folder_id)
+        if connection.features.has_select_for_update_skip_locked:
+            line = line.select_for_update(skip_locked=True)
+        ids = list(line.values_list("id", flat=True))
+        if not ids:
+            return []
+        IntakeImage.objects.filter(takeable, id__in=ids).update(
+            stage=s.working, taken_by=bot, taken_at=now, attempts=F("attempts") + 1)
+    return list(IntakeImage.objects.filter(id__in=ids, stage=s.working, taken_by=bot).order_by("id"))
+
+
+def folder_images_held(stage: str, folder_id: int) -> bool:
+    """Kafka mode: is a bot working on images of this folder in this stage right now?"""
+    return IntakeImage.objects.filter(folder_id=folder_id, stage=STAGES[stage].working).exists()
 
 
 # ---------------------------------------------------------------- results

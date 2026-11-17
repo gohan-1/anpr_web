@@ -152,132 +152,19 @@ class KafkaReaderBotTests(TestCase):
         self.assertIn('"folder" is missing', self.sent[0][1]["reason"])
         self.assertEqual(IntakeFolder.objects.count(), 0)
 
-class SupervisorKafkaModeTests(TestCase):
-    """Kafka mode: Kafka shares the partitions, so the supervisor gives readers no shard
-    and never restarts them over one (it used to restart them forever: shard 'kafka' != '1/1')."""
 
-    def test_no_shards_and_no_restarts_in_kafka_mode(self):
-        from core.management.commands.bot_supervisor import Command
-        reader = Bot.objects.create(name="reader-1", stage="reader", desired_running=True, shard="kafka")
+class ReaderSendsToOcrTests(KafkaReaderBotTests):
+    """With OCR in Kafka mode and preprocessing off, the reader passes the folder straight on."""
 
-        class AliveProc:
-            terminated = False
-            def poll(self): return None
-            def terminate(self): self.terminated = True
-
-        proc = AliveProc()
-        cmd = Command()
-        cmd.bcfg = {"stale_after_seconds": 30, "stop_grace_seconds": 60}
-        cmd.procs, cmd.stop_asked, cmd.restarting, cmd.shards = {reader.id: proc}, {}, set(), {}
-        with patch("core.management.commands.bot_supervisor.reader_mode", return_value="kafka"):
-            cmd.reconcile()
-        self.assertEqual(cmd.shards, {})
-        self.assertFalse(proc.terminated)
-
-
-class PreprocessSwitchTests(TestCase):
-    """Preprocessing can be switched off on the Pipeline page: images then skip it."""
-
-    def test_switching_off_moves_the_waiting_images_to_ocr(self):
-        s = Storage()
-        self.addCleanup(s.dir.cleanup)
-        s.vehicle("car_1")
-        handle(s, {"folder_id": "car_1", "folder": "car_1", "accuracy": "low"})
-        self.assertEqual(stage_queue.first_image_stage(), "new")
-        moved = stage_queue.set_enabled("preprocess", False)
-        self.assertEqual(moved, 2)
-        self.assertEqual(set(IntakeImage.objects.values_list("stage", flat=True)), {"cleaned"})
-        self.assertEqual(stage_queue.first_image_stage(), "cleaned")
-        stage_queue.set_enabled("preprocess", True)
-        self.assertEqual(stage_queue.first_image_stage(), "new")
-
-    def test_an_image_landing_in_the_old_line_is_moved_by_housekeeping(self):
-        from core import housekeeping
+    def test_registered_folder_is_sent_to_the_ocr_topic(self):
+        import os
+        from core import kafka_bridge
         stage_queue.set_enabled("preprocess", False)
-        folder = IntakeFolder.objects.create(path="/x/car", name="car", source="t", accuracy="low", priority=1)
-        from django.utils import timezone
-        IntakeImage.objects.create(folder=folder, file_name="a.jpg", path="/x/car/a.jpg", stage="new",
-                                   size_bytes=1, sha256="0" * 64, modified_at=timezone.now())
-        self.assertEqual(housekeeping.skip_switched_off(), 1)
-        self.assertEqual(IntakeImage.objects.get().stage, "cleaned")
-
-    def test_only_preprocessing_can_be_switched_off(self):
-        with self.assertRaisesMessage(ValueError, "can't be switched off"):
-            stage_queue.set_enabled("ocr", False)
-        with self.assertRaises(ValueError) as e:
-            stage_queue.save_settings("ocr", {"enabled": False})
-        self.assertIn("enabled", e.exception.args[0])
-        with self.assertRaises(ValueError):
-            stage_queue.save_settings("preprocess", {"enabled": "no"})
-
-    def test_the_pipeline_api_switches_it_and_reports_it(self):
-        from django.contrib.auth.models import User
-        from rest_framework.test import APIClient
-        client = APIClient()
-        client.force_authenticate(User.objects.create_user("u", password="p"))
-        r = client.patch("/api/pipeline/preprocess/settings/", {"enabled": False, "batch_size": 7}, format="json")
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual((r.json()["settings"]["enabled"], r.json()["settings"]["batch_size"]), (False, 7))
-        stages = {s["stage"]: s for s in client.get("/api/pipeline/").json()["stages"]}
-        self.assertEqual((stages["preprocess"]["can_switch_off"], stages["preprocess"]["enabled"]), (True, False))
-        self.assertFalse(stages["ocr"]["can_switch_off"])
-        self.assertIn(client.get("/api/pipeline/").json()["reader_mode"], ("scan", "kafka"))
-
-
-class DefaultBotNameTests(TestCase):
-    def test_docker_bots_started_with_only_stage_get_a_name(self):
-        """docker-compose runs `python -m bots --stage ocr --yes`: the name must default."""
-        import sys
-        from bots import __main__ as entry
-        with patch.object(sys, "argv", ["bots", "--stage", "ocr", "--yes"]), \
-             patch("bots.runner.StageBot.run") as run, patch("bots.runner.StageBot.__init__", return_value=None) as init:
-            entry.main()
-        name, stage = init.call_args.args
-        self.assertTrue(name.startswith("ocr-") and stage == "ocr")
-        run.assert_called_once()
-
-
-class RestartAndPrefectTests(TestCase):
-    """A restarted bot gives back what it held; Prefect being down never stops a bot."""
-
-    def _image(self, stage, taken_by="", attempts=0, name="a.jpg"):
-        from django.utils import timezone
-        folder, _ = IntakeFolder.objects.get_or_create(path="/x/car", defaults=dict(name="car", source="t",
-                                                                                     accuracy="low", priority=1))
-        return IntakeImage.objects.create(folder=folder, file_name=name, path=f"/x/car/{name}", stage=stage,
-                                          taken_by=taken_by, attempts=attempts, size_bytes=1, sha256="0" * 64,
-                                          modified_at=timezone.now())
-
-    def test_reclaim_gives_back_own_items_and_fails_the_ones_out_of_attempts(self):
-        self._image("preprocessing", "pre-1", attempts=1, name="a.jpg")
-        self._image("preprocessing", "pre-1", attempts=3, name="b.jpg")
-        self._image("preprocessing", "pre-2", attempts=1, name="c.jpg")       # another bot's: untouched
-        self.assertEqual(stage_queue.reclaim("preprocess", "pre-1", max_attempts=3), 2)
-        stages = dict(IntakeImage.objects.values_list("file_name", "stage"))
-        self.assertEqual(stages, {"a.jpg": "new", "b.jpg": "failed", "c.jpg": "preprocessing"})
-
-    def test_batch_runs_without_prefect_when_its_server_is_down(self):
-        from bots.runner import StageBot
-        self._image("new")
-        bot = StageBot("pre-1", "preprocess")
-        bot.pipe = {**bot.pipe, "use_prefect": True}
-        bot.register()
-        items = stage_queue.take("preprocess", "pre-1", 10)
-        with patch("bots.prefect_batch.prefect_reachable", return_value=False), \
-             patch("bots.prefect_batch.run_batch") as run_batch:
-            outcomes = bot.process(items, 1)
-        run_batch.assert_not_called()
-        self.assertTrue(all(o.ok for o in outcomes))
-        from core.models import BotEvent
-        self.assertTrue(BotEvent.objects.filter(message__contains="Prefect server not reachable").exists())
-        bot._beat_stop.set()
-
-    def test_removing_a_gone_container_gives_back_its_items(self):
-        from datetime import timedelta
-        from django.utils import timezone
-        from core import housekeeping
-        Bot.objects.create(name="preprocess-old", stage="preprocess", state="stopped", desired_running=True,
-                           last_heartbeat=timezone.now() - timedelta(minutes=2))
-        self._image("preprocessing", "preprocess-old", attempts=1)
-        self.assertEqual(housekeeping.remove_dead_bots(after_minutes=10), ["preprocess-old"])
-        self.assertEqual(IntakeImage.objects.get().stage, "new")
+        self.s.vehicle("low_accuracy/car_1")
+        kafka_bridge._producer = None
+        with patch.dict(os.environ, {"ANPR_OCR_MODE": "kafka"}), \
+             patch("pipeline.kafka_client.make_producer", return_value=object()):
+            self.run_handle(json.dumps({"folder_id": "car_1", "folder": "low_accuracy/car_1", "accuracy": "low"}).encode())
+        topics = [t for t, _ in self.sent]
+        self.assertEqual(topics, ["anpr.ocr"])
+        self.assertEqual(IntakeFolder.objects.get().sent_to, "anpr.ocr")

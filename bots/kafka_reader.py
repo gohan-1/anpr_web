@@ -29,8 +29,9 @@ from django.conf import settings
 from django.db.models import F
 
 from core import stage_queue
-from core.models import Bot
+from core.models import Bot, IntakeFolder
 from pipeline import kafka_client as kc
+from pipeline.config import stage_mode
 from services.reader.kafka_intake import BadMessage, handle_message, priorities_from
 
 from .runner import BaseBot, log
@@ -98,6 +99,11 @@ class KafkaReaderBot(BaseBot):
         if result.registered:
             stage_queue.record("reader", 1, 0)
             Bot.objects.filter(pk=self.bot_id).update(processed=F("processed") + 1)
+        if stage_mode("ocr") == "kafka":
+            # OCR on Kafka: pass the folder on now if it's ready (preprocessing off). Also for a
+            # re-delivered message: the bot may have died between registering and sending.
+            from core.kafka_bridge import publish_ready_for_ocr
+            publish_ready_for_ocr(list(IntakeFolder.objects.filter(path=result.path).values_list("id", flat=True)))
 
     def dead_letter(self, msg, producer, reason: str) -> None:
         """Parks a message that can never succeed in the failed topic, with the reason,

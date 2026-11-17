@@ -314,10 +314,48 @@ class OcrStageTests(TestCase):
         self.assertEqual(IntakeFolder.objects.get().stage, "manual")
         self.assertEqual(Bot.objects.get(name="ocr-t").failed, 6)
 
+    def test_every_real_api_call_is_saved_as_an_ocr_call(self):
+        import httpx
+        from unittest.mock import patch
+        from core.models import OcrCall
+
+        class Answer:
+            status_code, is_error, text = 200, False, ""
+            def json(self):
+                return {"results": [{"plate": "R87728", "score": 0.9}], "plate_number": "87728",
+                        "plate_code": "R", "plate_city": "Dubai", "image": "x" * 5000}
+
+        bot = ocr_bot()
+        bot.ctx.api_cfg.update(mock=False, api_key="token", url="http://ocr.test/read", timeout_seconds=1)
+        bot.refresh_account = lambda: True
+        with patch("pipeline.api_client.image_to_base64", return_value="abcd"), \
+             patch("pipeline.api_client.httpx.post",
+                   side_effect=[httpx.ConnectError("down"), Answer(), Answer(), Answer()]):
+            bot.run()
+        self.assertEqual(IntakeImage.objects.filter(stage="read").count(), 3)
+        self.assertEqual(OcrCall.objects.count(), 4)                 # 3 answers + the call that got none
+        failed = OcrCall.objects.get(ok=False)
+        self.assertEqual((failed.status_code, failed.raw_response), (None, None))
+        self.assertIn("ConnectError", failed.error)
+        call = OcrCall.objects.filter(ok=True).first()
+        self.assertEqual((call.plate, call.plate_code, call.plate_number, call.plate_city),
+                         ("R87728", "R", "87728", "Dubai"))
+        self.assertEqual((call.bot, call.url, call.request_bytes), ("ocr-t", "http://ocr.test/read", 4))
+        self.assertTrue(call.raw_response["image"].endswith("[cut: 5000 characters]"))   # long text is cut
+        self.assertEqual(len({c.image_id for c in OcrCall.objects.filter(ok=True)}), 3)  # one per image
+
     @override_settings()
     def test_real_api_without_account_waits_instead_of_failing(self):
+        import os
+        from unittest.mock import patch
         bot = ocr_bot()
-        bot.ctx.api_cfg["mock"] = False
+        bot.ctx.api_cfg.update(mock=False, api_key="")
+        with patch.dict(os.environ, {"OCR_API_KEY": "token"}):
+            self.assertTrue(bot.refresh_account())                 # an API token is login enough
+        patcher = patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("OCR_API_KEY", None)                        # whatever the local .env says
         self.assertFalse(bot.refresh_account())
         bot.run()
         self.assertEqual(IntakeImage.objects.filter(stage="cleaned").count(), 3)    # nothing taken

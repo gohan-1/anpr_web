@@ -7,7 +7,8 @@ example, is a list of choices used by Folder.route, not a table.
 """
 from django.contrib import admin
 
-from .models import Bot, BotEvent, Folder, Image, IntakeFolder, IntakeImage, Job, StageMinute, StageSettings
+from .models import (Bot, BotEvent, Folder, Image, IntakeFolder, IntakeImage, Job, OcrCall, StageMinute,
+                     StageSettings)
 
 
 # ============================================================================ the assembly line
@@ -41,6 +42,18 @@ class IntakeImageAdmin(admin.ModelAdmin):
     search_fields = ("file_name", "plate", "folder__name")
     list_select_related = ("folder",)
     raw_id_fields = ("folder",)           # a drop-down of every folder would be far too long
+
+
+@admin.register(OcrCall)
+class OcrCallAdmin(admin.ModelAdmin):
+    """Every call to the OCR API: what came back and how long it took (also failures and retries)."""
+    list_display = ("called_at", "image", "bot", "status_code", "ok", "plate", "plate_code", "plate_number",
+                    "plate_city", "confidence", "duration_ms")
+    list_filter = ("ok", "status_code", "engine", "bot")
+    search_fields = ("plate", "plate_number", "image__file_name", "image__folder__name")
+    list_select_related = ("image",)
+    raw_id_fields = ("image",)
+    date_hierarchy = "called_at"
 
 
 @admin.register(StageSettings)

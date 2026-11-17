@@ -52,8 +52,9 @@ grace_for() {
 }
 
 pid_of()      { cat "$RUN/$1.pid" 2>/dev/null; }
-# scan or kafka, as the bots see it (envs/.env.local, then config/settings.yaml)
+# scan or kafka, as the bots see it (envs/.env.local, then .env, then config/settings.yaml)
 reader_mode() { (cd "$ROOT/web" && "$PY" -c "from anpr_web.env import load_environment; load_environment()
+from dotenv import load_dotenv; load_dotenv('../.env', override=False)
 import sys; sys.path.insert(0, '..'); from pipeline.config import reader_mode; print(reader_mode())" 2>/dev/null); }
 is_running()  { local p; p=$(pid_of "$1"); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }

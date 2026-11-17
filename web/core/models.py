@@ -191,6 +191,11 @@ class IntakeFolder(models.Model):
     confidence = models.FloatField(null=True, blank=True)
     read_at = models.DateTimeField(null=True, blank=True)    # when its last image was through OCR
     image_count = models.PositiveIntegerField(default=0)
+    sent_to = models.CharField(max_length=100, blank=True)        # Kafka topic it was last published to
+    # The .json file the camera system put in the folder (its own plate reading), kept so
+    # it can be compared with the OCR answers later. Empty = no such file, or it wasn't valid JSON.
+    camera_json_file = models.CharField(max_length=255, blank=True)
+    camera_json = models.JSONField(null=True, blank=True)
     duplicate_count = models.PositiveIntegerField(default=0)
     total_bytes = models.BigIntegerField(default=0)
     folder_modified_at = models.DateTimeField(null=True)
@@ -276,3 +281,31 @@ class StageSettings(models.Model):
 
     def __str__(self):
         return f"{self.stage} settings"
+
+
+class OcrCall(models.Model):
+    """One call to an OCR API for one image: what was asked, what came back, how long it took.
+    Every call is kept, including failed ones and retries, so results can be checked later."""
+    image = models.ForeignKey(IntakeImage, on_delete=models.CASCADE, related_name="ocr_calls")
+    engine = models.CharField(max_length=50, default="default", db_index=True)
+    bot = models.CharField(max_length=50, blank=True)
+    called_at = models.DateTimeField(db_index=True)
+    duration_ms = models.PositiveIntegerField(null=True, blank=True)
+    status_code = models.PositiveSmallIntegerField(null=True, blank=True)        # empty = no answer at all
+    ok = models.BooleanField(default=False, db_index=True)
+    plate = models.CharField(max_length=32, blank=True, db_index=True)       # as parse_response read it
+    plate_number = models.CharField(max_length=32, blank=True)               # the API's own fields, if it sent them
+    plate_code = models.CharField(max_length=32, blank=True)
+    plate_city = models.CharField(max_length=64, blank=True)
+    confidence = models.FloatField(null=True, blank=True)
+    raw_response = models.JSONField(null=True, blank=True)    # the API's whole answer (long strings cut)
+    error = models.TextField(blank=True)
+    image_path = models.CharField(max_length=500, blank=True)         # the exact file sent (cleaned or original)
+    url = models.CharField(max_length=300, blank=True)                 # which API endpoint was called
+    request_bytes = models.PositiveIntegerField(null=True, blank=True)  # size of the image as sent (base64)
+
+    class Meta:
+        ordering = ["-called_at"]
+
+    def __str__(self):
+        return f"{self.engine} {self.status_code or 'no answer'} {self.plate or '-'}"

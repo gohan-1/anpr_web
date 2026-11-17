@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
 
-from .scanner import FolderInfo, ImageInfo, Source, _fingerprint, register
+from .scanner import FolderInfo, ImageInfo, Source, _fingerprint, read_camera_json, register
 
 
 class BadMessage(Exception):
@@ -37,6 +37,7 @@ class IntakeResult:
     folder_id: str
     registered: bool          # False = it was already registered (a re-delivered message)
     images: int
+    path: str = ""          # the folder's full path (IntakeFolder.path)
 
 
 def _required(data: dict, field: str) -> str:
@@ -78,7 +79,8 @@ def wait_for_files(path: Path, images: list[str] | None, extensions: set[str], s
                 if all(p.is_file() for p in wanted):
                     return wanted
             else:
-                found = sorted(p for p in path.iterdir() if p.is_file() and p.suffix.lower() in extensions)
+                found = sorted(p for p in path.iterdir()
+                               if p.is_file() and p.suffix.lower() in extensions - {".json"})
                 if found:
                     return found
         if time.monotonic() >= deadline:
@@ -98,6 +100,7 @@ def read_images(path: Path, files: list[Path]) -> FolderInfo:
                                      modified_at=datetime.fromtimestamp(stat.st_mtime, dt_timezone.utc),
                                      is_duplicate=digest in seen))
         seen.add(digest)
+    info.camera_json_file, info.camera_json = read_camera_json(path)
     return info
 
 
@@ -110,7 +113,7 @@ def handle_message(data, *, root: Path, extensions: set[str], priorities: dict[s
     info = read_images(path, files)
     source = Source(name="kafka", path=root, accuracy=accuracy, priority=priorities[accuracy])
     registered = register(info, source, instance, first_stage)    # False = already registered
-    return IntakeResult(folder_id, registered, len(info.images))
+    return IntakeResult(folder_id, registered, len(info.images), info.path)
 
 
 def priorities_from(reader_cfg: dict) -> dict[str, int]:

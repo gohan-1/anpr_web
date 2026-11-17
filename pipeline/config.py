@@ -24,3 +24,10 @@ def reader_mode() -> str:
     """How reader bots find new folders: "scan" (folders on disk) or "kafka" (the folders topic).
     ANPR_READER_MODE in the env file wins over reader.mode in settings.yaml."""
     return (os.environ.get("ANPR_READER_MODE") or load_config()["reader"].get("mode", "scan")).strip().lower()
+
+
+def stage_mode(stage: str) -> str:
+    """How a stage's bots get their work: "postgres" (the PostgreSQL line) or "kafka" (its topic).
+    ANPR_<STAGE>_MODE in the env file (e.g. ANPR_OCR_MODE) wins over stages.<stage>.mode in settings.yaml."""
+    value = os.environ.get(f"ANPR_{stage.upper()}_MODE") or load_config()["stages"].get(stage, {}).get("mode", "postgres")
+    return value.strip().lower()

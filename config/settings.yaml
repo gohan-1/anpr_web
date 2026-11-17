@@ -8,12 +8,12 @@ paths:
   output_dir: ./output       # Review page: approved/corrected folders are copied here
 
 api:                         # the plate-reading (OCR) API the OCR bots call
-  url: "https://your-plate-api.example.com/recognize"
+  url: "http://10.10.102.55:8443/ParkonicJLT/anpr/engine/process_new"
   api_key: ""                # or set env var ANPR_API_KEY
-  timeout_seconds: 15
+  timeout_seconds: 30
   retries: 3
   retry_delay_seconds: 5
-  mock: true                 # true = fake responses for local testing, no real API calls
+  mock: false                 # true = fake responses for local testing, no real API calls
   mock_latency_seconds: 0.3  # mock only: pretend each call takes this long, like a real API
 
 decision:                    # Review page: what a valid plate looks like (also used by seed_demo)
@@ -52,7 +52,7 @@ reader:
       path: ./data
       accuracy: high
       priority: 1
-  image_extensions: [".jpg", ".jpeg", ".png", ".bmp"]
+  image_extensions: [".jpg", ".jpeg", ".png", ".bmp"]  # only these files are images (the folder's .json is stored separately)
   min_folder_age_seconds: 30    # scan mode: skip folders changed this recently (camera still writing)
   read_workers: 8               # scan mode: folders read at the same time inside one reader bot
 
@@ -79,6 +79,7 @@ stages:                         # (Pipeline page) = can also be changed live the
     parallel: 8
     max_attempts: 3
     stuck_after_minutes: 10
+    mode: postgres
   llm:
     batch_size: 5
     parallel: 3
@@ -98,7 +99,8 @@ kafka:
   partitions: 6                 # partitions per topic, used when a topic is created.
                                 # At most this many reader bots get work; more would sit idle.
   groups:
-    reader: anpr-readers        # consumer group of the reader bots: they share the partitions
+    reader: anpr-readers  
+    ocr: anpr-ocr      # consumer group of the reader bots: they share the partitions
   topics:
     folders: anpr.folders       # upstream -> reader bots (used now)
     failed: anpr.failed         # messages that can never work, with the reason (used now)

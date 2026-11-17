@@ -12,6 +12,7 @@ The tables are defined in `web/core/models.py` (our tables, named `core_<model>`
 |---|---|---|---|---|---|
 | **IntakeFolder** (`core_intakefolder`) | assembly line | vehicle folder found | reader bots, OCR/LLM/trip bots, housekeeping | bots, Pipeline page, report | 86 |
 | **IntakeImage** (`core_intakeimage`) | assembly line | image file in a folder | reader, preprocess and OCR bots | bots, Pipeline page, report | 502 |
+| **OcrCall** (`core_ocrcall`) | assembly line | call to the OCR API | OCR bots, after each batch | admin, comparisons | – |
 | **Folder** (`core_folder`) | results | folder that has been routed | OCR bot (`save_result`), Review page | Folders, Review, Overview pages | 86 |
 | **Image** (`core_image`) | results | image of a routed folder | OCR bot (`save_result`) | Folders page, image files | 502 |
 | **Bot** (`core_bot`) | bots | bot (worker) | web app (wanted state), the bot itself (real state) | supervisor, housekeeper, Bots / Pipeline pages | 6 |
@@ -70,6 +71,8 @@ They are kept apart on purpose:
 | `duplicate_count` | int | images that are exact copies of another image in the folder |
 | `total_bytes` | bigint | size of all its images |
 | `folder_modified_at` | time | the folder's modification time on disk |
+| `camera_json_file` | text | name of the `.json` file the camera system put in the folder; empty if there is none |
+| `camera_json` | JSON | that file's content (the camera's own plate reading), kept to compare with the OCR answers; empty if there is no file or it isn't valid JSON |
 | `discovered_at` | time, indexed | when it was registered (start of the "folder time") |
 | `discovered_by` | text | the reader bot that registered it |
 | `finished_at` | time | when it reached `done`, `manual` or `failed` |
@@ -110,6 +113,28 @@ They are kept apart on purpose:
 **Lifecycle.** Created with its folder (`new`, or `cleaned` when preprocessing is switched off; duplicates `skipped`) → `preprocessing` → `cleaned` → `ocr_running` → `read` or `failed`. When the last image of a folder is finished, the folder is routed.
 
 **Growth.** One row per image, forever; the largest table. Mostly because of `api_response`: count roughly 1–3 KB per row, depending on the size of the API's answers.
+
+### OcrCall: one call to the OCR API
+
+**What it is for.** One row per call an OCR bot made to the real OCR API for an image, including failed calls and retries (the mock API is not recorded). `IntakeImage` keeps only the final answer; this table keeps every attempt.
+
+**How it is written.** OCR calls run in worker threads, which never write to the database. Each thread notes its calls in a notebook (`pipeline/api_calls.py`), and the bot saves the notes together with the batch.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `image_id` | → IntakeImage | the image that was sent (deleted with it) |
+| `image_path` | text | the exact file sent (cleaned or original) |
+| `bot`, `engine`, `url` | text | which bot called which API |
+| `called_at`, `duration_ms` | time, int | when, and how long the call took |
+| `request_bytes` | int | size of the image as sent (base64) |
+| `status_code` | small int | the HTTP status; empty = no answer at all (timeout, connection refused) |
+| `ok` | bool | the API answered without an error |
+| `plate`, `confidence` | text, float | what `parse_response` read from the answer |
+| `plate_number`, `plate_code`, `plate_city` | text | the API's own fields of those names, if it sent them |
+| `raw_response` | JSON | the API's whole answer, with strings over 2 000 characters cut |
+| `error` | text | the error, if the call failed |
+
+**Growth.** One row per API call, forever; about as large as IntakeImage. `make reset` and `make reprocess` delete the rows with their images.
 
 ---
 

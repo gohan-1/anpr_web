@@ -326,15 +326,16 @@ class AdminPagesTests(TestCase):
         from django.contrib import admin as django_admin
         from django.urls import reverse
         from django.utils import timezone
-        from .models import BotEvent, IntakeFolder, IntakeImage, StageMinute, StageSettings
+        from .models import BotEvent, IntakeFolder, IntakeImage, OcrCall, StageMinute, StageSettings
 
         boss = get_user_model().objects.create_superuser("boss", password="pass12345")
         self.client.force_login(boss)
         bot = make_bot()
         BotEvent.objects.create(bot=bot, message="hi")
         f = IntakeFolder.objects.create(path="/d/a", name="a", source="t", accuracy="high", priority=1)
-        IntakeImage.objects.create(folder=f, file_name="x.jpg", path="/d/a/x.jpg", size_bytes=1, sha256="s",
-                                   modified_at=timezone.now())
+        image = IntakeImage.objects.create(folder=f, file_name="x.jpg", path="/d/a/x.jpg", size_bytes=1, sha256="s",
+                                           modified_at=timezone.now())
+        OcrCall.objects.create(image=image, called_at=timezone.now(), status_code=200, ok=True, plate="R87728")
         StageMinute.objects.create(stage="ocr", minute=timezone.now())
         StageSettings.objects.create(stage="ocr", values={"batch_size": 5})
         result = Folder.objects.create(path="/d/a", name="a")

@@ -81,6 +81,8 @@ class Command(BaseCommand):
                     routed = housekeeping.route_forgotten_folders()
                     if routed:
                         self.stdout.write(f"Routed {routed} folder(s) whose images were all finished")
+                    if sent := housekeeping.publish_ready_folders():
+                        self.stdout.write(f"Sent {sent} folder(s) to the OCR topic")
                 time.sleep(opts["interval"])
         except KeyboardInterrupt:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a second stop signal must not cut this short

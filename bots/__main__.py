@@ -14,6 +14,8 @@ import os
 import sys
 from pathlib import Path
 
+from pipeline.config import stage_mode
+
 
 def main():
     from pipeline.stages import BOT_STAGES   # no Django needed for this import
@@ -41,11 +43,14 @@ def main():
     from pipeline.config import reader_mode
     if args.stage == "reader" and reader_mode() == "kafka":
         from bots.kafka_reader import KafkaReaderBot      # only imported when Kafka is used
-        bot = KafkaReaderBot(name)
+        bot = KafkaReaderBot(args.name)
     elif args.stage == "reader":
         bot = ReaderBot(name, args.shard)
+    elif stage_mode(args.stage) == "kafka":
+        from bots.kafka_stage import KafkaStageBot           # e.g. OCR with ANPR_OCR_MODE=kafka
+        bot = KafkaStageBot(args.name, args.stage)
     else:
-        bot = StageBot(name, args.stage)
+        bot = StageBot(args.name, args.stage)
     bot.run()
 
 

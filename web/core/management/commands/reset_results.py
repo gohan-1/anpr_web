@@ -17,7 +17,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 from django.db.models import Q
 
-from core.models import Bot, BotEvent, Folder, Image, IntakeFolder, IntakeImage, Job, StageMinute
+from core.models import Bot, BotEvent, Folder, Image, IntakeFolder, IntakeImage, Job, OcrCall, StageMinute
 from core.safety import confirm_environment, require_writable
 
 WORKING = ("llm_running", "trip_running")                 # folder stages a bot holds right now
@@ -51,7 +51,7 @@ class Command(BaseCommand):
 
     # ---------------------------------------------------------------- everything
     def reset_all(self, yes: bool):
-        models = [Image, Folder, BotEvent, Job, IntakeImage, IntakeFolder, StageMinute]
+        models = [Image, Folder, BotEvent, Job, OcrCall, IntakeImage, IntakeFolder, StageMinute]
         counts = {m.__name__: m.objects.count() for m in models}
         self.stdout.write("Will delete: " + ", ".join(f"{n} {name}" for name, n in counts.items()))
         self.stdout.write(f"Will keep: {Bot.objects.count()} bot(s) (counters reset to 0), "

@@ -18,6 +18,7 @@ HOW SEVERAL COPIES SPLIT THE WORK (sharding):
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -94,6 +95,21 @@ class FolderInfo:
     modified_at: datetime
     images: list[ImageInfo] = field(default_factory=list)
     error: str = ""
+    camera_json_file: str = ""       # name of the folder's .json file, if it has one
+    camera_json: dict | list | None = None   # its content (None: no file, or not valid JSON)
+
+
+def read_camera_json(folder: str | Path) -> tuple[str, dict | list | None]:
+    """The .json file the camera system put next to the images (the first by name, if several).
+    Returns (file name, content). A file that isn't valid JSON gives (name, None): the folder
+    is still processed, the images matter more."""
+    files = sorted(p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() == ".json")
+    if not files:
+        return "", None
+    try:
+        return files[0].name, json.loads(files[0].read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return files[0].name, None
 
 
 def _fingerprint(path: str) -> str:
@@ -112,8 +128,9 @@ def read_folder(path: str, extensions: set[str]) -> FolderInfo:
     try:
         seen = set()
         with os.scandir(path) as entries:
-            files = sorted((e for e in entries if e.is_file() and Path(e.name).suffix.lower() in extensions),
+            files = sorted((e for e in entries if e.is_file() and Path(e.name).suffix.lower() in extensions - {".json"}),
                            key=lambda e: e.name)
+        info.camera_json_file, info.camera_json = read_camera_json(path)
         for entry in files:
             stat = entry.stat()
             digest = _fingerprint(entry.path)
@@ -144,6 +161,7 @@ def register(info: FolderInfo, source: Source, instance: str, first_stage: str |
                 duplicate_count=len(info.images) - len(usable),
                 total_bytes=sum(i.size_bytes for i in info.images),
                 folder_modified_at=info.modified_at, discovered_by=instance,
+                camera_json_file=info.camera_json_file, camera_json=info.camera_json,
                 # a folder with no usable image can't be read: straight to a person
                 stage=IntakeFolder.Stage.READING if usable else IntakeFolder.Stage.MANUAL,
                 route_reason="" if usable else "No usable images in the folder")

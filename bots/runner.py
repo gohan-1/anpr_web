@@ -35,8 +35,8 @@ from django.db.models import F
 from django.utils import timezone
 
 from core import stage_queue
-from core.models import Bot, BotEvent, IntakeFolder, IntakeImage
-from pipeline.config import load_config
+from core.models import Bot, BotEvent, IntakeFolder, IntakeImage, OcrCall
+from pipeline.config import load_config, stage_mode
 from pipeline.stages import STAGES, next_line_of
 
 from .handlers import CONTEXTS, HANDLERS, BotContext, Outcome, payload_of
@@ -202,7 +202,9 @@ class StageBot(BaseBot):
             from core.crypto import decrypt
             self.ctx.credentials = (row["api_username"], decrypt(row["api_password_encrypted"])) \
                 if row["api_username"] and row["api_password_encrypted"] else None
-        needs_account = self.stage == "ocr" and not self.ctx.api_cfg.get("mock", True)
+        # The real OCR API needs a login: the API token (OCR_API_KEY), or else the bot's own account.
+        has_token = bool(os.environ.get("OCR_API_KEY") or self.ctx.api_cfg.get("api_key"))
+        needs_account = self.stage == "ocr" and not self.ctx.api_cfg.get("mock", True) and not has_token
         if needs_account and not self.ctx.credentials and not getattr(self, "_warned", False):
             self._warned = True
             log(self.bot_id, "The OCR API is real (api.mock is false) but this bot has no API account. "
@@ -253,14 +255,32 @@ class StageBot(BaseBot):
             else:
                 stage_queue.fail(self.stage, item, self.name, o.error, self.scfg["max_attempts"])
                 failed += 1
+        self.save_api_calls(outcomes)
         if self.stage == "ocr":
             self.route_finished_folders({i.folder_id for i in items})
+        if self.stage == "preprocess" and stage_mode("ocr") == "kafka":
+            # OCR on Kafka: send each folder whose images are now ALL cleaned, right away
+            from core.kafka_bridge import publish_ready_safely
+            publish_ready_safely({i.folder_id for i in items})
         stage_queue.record(self.stage, done, failed)
         Bot.objects.filter(pk=self.bot_id).update(processed=F("processed") + done, failed=F("failed") + failed)
         if failed:
             last = next(o.error for o in outcomes if not o.ok)
             Bot.objects.filter(pk=self.bot_id).update(last_error=last[:2000])
             log(self.bot_id, f"{failed} of {len(outcomes)} items failed, e.g. {last[:200]}", "error")
+
+    def save_api_calls(self, outcomes: list[Outcome]) -> None:
+        """Every OCR API call of the batch becomes an OcrCall row: also failed calls and retries.
+        A problem here is logged, never raised: the readings themselves are already saved."""
+        fields = {f.name for f in OcrCall._meta.concrete_fields}
+        rows = [OcrCall(image_id=o.id, bot=self.name, **{k: v for k, v in call.items() if k in fields})
+                for o in outcomes for call in o.calls]
+        if not rows:
+            return
+        try:
+            OcrCall.objects.bulk_create(rows)
+        except Exception as exc:
+            log(self.bot_id, f"{len(rows)} OCR call record(s) not saved: {type(exc).__name__}: {exc}", "error")
 
     def route_finished_folders(self, folder_ids) -> None:
         """Folders whose images are all through OCR leave the image lines: their route is

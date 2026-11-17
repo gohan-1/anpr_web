@@ -84,3 +84,13 @@ def remove_dead_bots(after_minutes: float, stopped_after_seconds: float = 60) ->
             stage_queue.reclaim(stage, name, stage_queue.settings_of(stage)["max_attempts"])
     dead.delete()
     return [name for name, _ in rows]
+
+
+def publish_ready_folders() -> int:
+    """OCR in Kafka mode: send folders whose images are all ready to the OCR topic.
+    Needed when preprocessing is on, or when the reader scans instead of using Kafka."""
+    from pipeline.config import stage_mode
+    if stage_mode("ocr") != "kafka":
+        return 0
+    from .kafka_bridge import publish_ready_safely       # Kafka down: logged, tried again next round
+    return publish_ready_safely()

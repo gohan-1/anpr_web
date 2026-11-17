@@ -4,11 +4,13 @@ web/db.sqlite3
 output/
 # vehicle images (input folders)
 data/
+data2/
 .venv/
 .env
 frontend/node_modules/
 frontend/dist/
 .data/
+.data/2
 # old SQLite export: contains password hashes
 sqlite_dump.json
 # make start: pid files and service logs
