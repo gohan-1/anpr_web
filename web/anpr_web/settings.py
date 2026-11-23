@@ -73,6 +73,17 @@ MIDDLEWARE = [
     'core.middleware.ReadOnlyMiddleware',       # blocks changes when READ_ONLY is on
 ]
 
+# Django Debug Toolbar (the SQL queries behind each page, etc.): on your own machine only,
+# and only if the package is installed. Staging, production and Docker never load it.
+import importlib.util  # noqa: E402
+
+DEBUG_TOOLBAR = IS_LOCAL and DEBUG and importlib.util.find_spec("debug_toolbar") is not None
+if DEBUG_TOOLBAR:
+    INSTALLED_APPS.insert(INSTALLED_APPS.index('rest_framework'), 'debug_toolbar')
+    MIDDLEWARE.insert(MIDDLEWARE.index('django.middleware.csrf.CsrfViewMiddleware') + 1,
+                      'debug_toolbar.middleware.DebugToolbarMiddleware')
+    INTERNAL_IPS = ["127.0.0.1"]             # the toolbar only shows for requests from this machine
+
 ROOT_URLCONF = 'anpr_web.urls'
 
 TEMPLATES = [

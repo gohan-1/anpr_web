@@ -142,12 +142,88 @@ export default function Review() {
         </section>
       )}
 
+      <CameraJson file={folder.camera_json_file} data={folder.camera_json} />
+
       <section className="block">
         <h2>Images in this folder</h2>
         <div className="shots">
           {folder.images.map((img) => <ImageCard key={img.id} img={img} best={img.id === folder.best_image} minQuality={folder.min_quality} />)}
         </div>
       </section>
+    </div>
+  );
+}
+
+// The .json file the camera system put in the folder: its own reading of the plate.
+// Shown as-is: the plate fields first, then every other simple value, then the whole file.
+function CameraJson({ file, data }) {
+  if (!file) return null;
+  const root = data?.correction && typeof data.correction === "object" ? data.correction : data;
+  const simple = (obj) => Object.entries(obj ?? {}).filter(([, v]) => v === null || typeof v !== "object");
+  const anpr = root?.anpr && typeof root.anpr === "object" ? root.anpr : null;
+  const show = (v) => (v === null || v === "" ? "–" : String(v));
+  const label = (k) => k.replace(/_/g, " ");
+  return (
+    <section className="block">
+      <h2>Camera reading</h2>
+      <p className="muted small">From <code>{file}</code>, the file the camera system put in this folder.</p>
+      {data == null ? <p className="error small">This file is not valid JSON, so it could not be stored.</p> : (
+        <div className="camjson">
+          {anpr && (
+            <>
+              <div className="camjson__plate">
+                <Plate value={[anpr.category, anpr.text].filter(Boolean).join(" ")} size="sm" />
+                <span className="small">{[anpr.country, anpr.message].filter(Boolean).join(" · ")}</span>
+              </div>
+              <dl className="camjson__grid">
+                {simple(anpr).map(([k, v]) => <div key={k}><dt>{label(k)}</dt><dd>{show(v)}</dd></div>)}
+              </dl>
+            </>
+          )}
+          <dl className="camjson__grid">
+            {simple(root).map(([k, v]) => <div key={k}><dt>{label(k)}</dt><dd>{show(v)}</dd></div>)}
+          </dl>
+          <details>
+            <summary>Whole file</summary>
+            <pre>{JSON.stringify(data, null, 2)}</pre>
+          </details>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// What the OCR API answered for one image, as-is: each plate it found, then the answer's
+// own values, then the whole response. Empty values and box coordinates are only in "Whole response".
+function ApiResponse({ data }) {
+  if (!data || typeof data !== "object" || Object.keys(data).length === 0) return null;
+  const isBox = (k) => /^[xy][1-4]$/.test(k);
+  const simple = (obj) => Object.entries(obj ?? {})
+    .filter(([k, v]) => v !== null && v !== "" && typeof v !== "object" && !isBox(k));
+  const label = (k) => k.replace(/_/g, " ");
+  const plates = Array.isArray(data.plate_) ? data.plate_ : [];
+  return (
+    <div className="apires">
+      <p className="apires__title">OCR API response</p>
+      {Array.isArray(data.plate_) && plates.length === 0 && <p className="muted small">The API found no plate in this image.</p>}
+      {plates.map((p, i) => (
+        <div key={i} className="apires__plate">
+          <div className="camjson__plate">
+            <Plate value={[p.category, p.text].filter(Boolean).join(" ")} size="sm" />
+            {p.cityName && <span className="small">{p.cityName}</span>}
+          </div>
+          <dl className="apires__grid">
+            {simple(p).map(([k, v]) => <div key={k}><dt>{label(k)}</dt><dd>{String(v)}</dd></div>)}
+          </dl>
+        </div>
+      ))}
+      <dl className="apires__grid">
+        {simple(data).map(([k, v]) => <div key={k}><dt>{label(k)}</dt><dd>{String(v)}</dd></div>)}
+      </dl>
+      <details>
+        <summary>Whole response</summary>
+        <pre>{JSON.stringify(data, null, 2)}</pre>
+      </details>
     </div>
   );
 }
@@ -175,6 +251,7 @@ function ImageCard({ img, best, minQuality }) {
           </dl>
         )}
         {img.api_error && <p className="error small">Plate service error: {img.api_error.slice(0, 140)}</p>}
+        <ApiResponse data={img.api_response} />
       </figcaption>
     </figure>
   );

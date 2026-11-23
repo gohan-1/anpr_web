@@ -44,7 +44,7 @@ def folders_ready_for_ocr(folder_ids=None, limit: int = 500):
           .filter(Exists(has_cleaned)).exclude(Exists(not_ready)))
     if folder_ids is not None:
         qs = qs.filter(id__in=folder_ids)
-    return list(qs.order_by("priority", "id")[:limit])     # low accuracy first
+    return list(qs.order_by("LL", "id")[:limit])     # low accuracy first
 
 
 def publish_ready_for_ocr(folder_ids=None, limit: int = 500) -> int:

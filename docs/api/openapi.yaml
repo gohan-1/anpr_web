@@ -1244,7 +1244,15 @@ components:
           type: number
           format: double
           readOnly: true
+        camera_json_file:
+          type: string
+          readOnly: true
+        camera_json:
+          nullable: true
+          readOnly: true
       required:
+      - camera_json
+      - camera_json_file
       - created_at
       - id
       - images
@@ -1324,6 +1332,7 @@ components:
           nullable: true
         api_error:
           type: string
+        api_response: {}
       required:
       - file_name
       - id

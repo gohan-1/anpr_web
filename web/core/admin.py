@@ -5,6 +5,8 @@ Day-to-day work happens in the web app (Bots, Pipeline, Folders pages); the admi
 looking things up and repairs. Only tables (models) can be registered here: Route, for
 example, is a list of choices used by Folder.route, not a table.
 """
+from typing_extensions import override
+
 from django.contrib import admin
 
 from .models import (Bot, BotEvent, Folder, Image, IntakeFolder, IntakeImage, Job, OcrCall, StageMinute,
@@ -15,8 +17,7 @@ from .models import (Bot, BotEvent, Folder, Image, IntakeFolder, IntakeImage, Jo
 class IntakeImageInline(admin.TabularInline):
     model = IntakeImage
     extra = 0
-    fields = ("file_name", "stage", "plate", "confidence", "read_by", "duration_ms", "attempts", "is_duplicate",
-              "last_error")
+    fields = ("file_name", "stage", "plate_number", "plate_code", "plate_city", "confidence", "read_by", "duration_ms", "attempts", "is_duplicate","last_error")
     readonly_fields = fields
     can_delete = False
     show_change_link = True
@@ -25,9 +26,10 @@ class IntakeImageInline(admin.TabularInline):
 @admin.register(IntakeFolder)
 class IntakeFolderAdmin(admin.ModelAdmin):
     """A vehicle folder registered by a reader, and where it is on the line."""
-    list_display = ("name", "stage", "plate", "confidence", "route_reason", "image_count", "discovered_at", "read_at")
+    list_display = ("name", "stage", "plate_number", "plate_code", "plate_city", "confidence", "route_reason", "image_count", "discovered_at", "read_at")
+    list_editable= ( "stage", "plate_number", "plate_code", "plate_city", "confidence", "route_reason", "image_count",  "read_at")
     list_filter = ("stage", "accuracy", "source")
-    search_fields = ("name", "path", "plate")
+    search_fields = ("name", "path", "plate_number", "plate_code", "plate_city")
     date_hierarchy = "discovered_at"
     readonly_fields = ("discovered_at", "discovered_by", "read_at", "finished_at")
     inlines = [IntakeImageInline]
@@ -36,10 +38,10 @@ class IntakeFolderAdmin(admin.ModelAdmin):
 @admin.register(IntakeImage)
 class IntakeImageAdmin(admin.ModelAdmin):
     """One image on the line: its stage, and what the OCR read."""
-    list_display = ("file_name", "folder", "stage", "plate", "confidence", "read_by", "duration_ms", "attempts",
+    list_display = ("file_name", "folder", "stage", "plate_number", "plate_code", "plate_city", "confidence", "read_by", "duration_ms", "attempts",
                     "failed_in")
     list_filter = ("stage", "failed_in", "read_by", "is_duplicate")
-    search_fields = ("file_name", "plate", "folder__name")
+    search_fields = ("file_name", "plate_number", "plate_code", "plate_city", "folder__name")
     list_select_related = ("folder",)
     raw_id_fields = ("folder",)           # a drop-down of every folder would be far too long
 
@@ -47,10 +49,11 @@ class IntakeImageAdmin(admin.ModelAdmin):
 @admin.register(OcrCall)
 class OcrCallAdmin(admin.ModelAdmin):
     """Every call to the OCR API: what came back and how long it took (also failures and retries)."""
-    list_display = ("called_at", "image", "bot", "status_code", "ok", "plate", "plate_code", "plate_number",
-                    "plate_city", "confidence", "duration_ms")
-    list_filter = ("ok", "status_code", "engine", "bot")
-    search_fields = ("plate", "plate_number", "image__file_name", "image__folder__name")
+    list_display = ("called_at", "image_path", "bot", "status_code", "plate_code", "plate_number",
+                    "plate_city", "confidence", "duration_ms","raw_response", "error"
+                    )
+    list_filter = ( "status_code", "engine", "bot")
+    search_fields = ("plate_code", "plate_number", "image__file_name__icontains", "image__folder__name__icontains")
     list_select_related = ("image",)
     raw_id_fields = ("image",)
     date_hierarchy = "called_at"
@@ -81,6 +84,18 @@ class BotEventInline(admin.TabularInline):
     can_delete = False
     max_num = 0                           # read-only: events are written by the bots
 
+    # It controls which rows the Django admin list page shows for that model, and in what order.
+# Overriding it lets you customise that query.
+# super().get_queryset(request) gets the default queryset (all rows of the model, with any ordering the admin already applies).
+# So the effect here is that the newest records appear at the top of the admin list.
+
+# For plain sorting like this, the override is more than you need. Setting the attribute on the admin class does the same thing:
+
+
+# ordering = ("-created_at",)
+
+    @override
+    @admin.display(ordering="-created_at", description="Created at")
     def get_queryset(self, request):
         return super().get_queryset(request).order_by("-created_at")
 
@@ -110,7 +125,7 @@ class BotEventAdmin(admin.ModelAdmin):
 class ImageInline(admin.TabularInline):
     model = Image
     extra = 0
-    fields = ("file_name", "plate", "confidence", "duration_ms", "api_attempts", "is_duplicate", "api_error")
+    fields = ("file_name", "plate_number", "plate_code", "plate_city", "confidence", "duration_ms", "api_attempts", "is_duplicate", "api_error")
     readonly_fields = fields
     can_delete = False
 
@@ -128,9 +143,9 @@ class FolderAdmin(admin.ModelAdmin):
 
 @admin.register(Image)
 class ImageAdmin(admin.ModelAdmin):
-    list_display = ("file_name", "folder", "plate", "confidence", "duration_ms", "api_attempts", "is_duplicate")
+    list_display = ("file_name", "folder", "plate_number", "plate_code", "plate_city", "confidence", "duration_ms", "api_attempts", "is_duplicate")
     list_filter = ("is_duplicate", "is_corrupt")
-    search_fields = ("file_name", "plate", "folder__name")
+    search_fields = ("file_name", "plate_number", "plate_code", "plate_city", "folder__name")
     list_select_related = ("folder",)
     raw_id_fields = ("folder",)
 

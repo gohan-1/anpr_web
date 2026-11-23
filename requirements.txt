@@ -12,4 +12,5 @@ httpx>=0.27                      # calls to the OCR API; scripts/build_postman.p
 pyyaml>=6.0                      # config/settings.yaml
 opencv-python-headless>=4.9      # seed_demo: draws demo images
 pytest>=8.0                      # tests
+django-debug-toolbar>=5.0        # local only: SQL queries behind each page (settings.DEBUG_TOOLBAR)
 markdown>=3.6                    # make docs: docs/GUIDE.md -> HTML -> PDF

@@ -56,7 +56,8 @@ def me(request):
     return Response({"username": request.user.get_username(),
                      "review_count": Folder.objects.filter(route=Route.REVIEW).count()})
 
-
+#It runs no database query; it only reads values from settings. The URL is wired up in core/urls.py as path("env/", api.environment).
+#Read-only means you can look at the data but not change it. It is a safety switch in this project, so you can connect to the staging or production database to inspect it without any risk of modifying it by accident.
 # ---------------------------------------------------------------- dashboard
 @docs.ENVIRONMENT
 @api_view(["GET"])
@@ -77,12 +78,15 @@ def stats(request):
     if job := request.query_params.get("job"):
         folders = folders.filter(job_id=job)
         images = images.filter(folder__job_id=job)
-
+    # This is a GROUP BY. Calling values_list("route") before annotate(...) tells Django to group by route and count the rows in each group. The result is tuples like ("accepted", 120), and dict() turns them into {"accepted": 120, "review": 30}.
     routes = dict(folders.values_list("route").annotate(n=Count("id")))
 
+    # exclude empty scenerios
     scenarios = [{"code": r["scenario"], "route": r["route"], "count": r["n"]}
                  for r in folders.exclude(scenario="").values("scenario", "route").annotate(n=Count("id"))]
 
+    # 1.remove  extra from time stap and keep oly day
+    # 2. then Count
     daily = {}
     for r in (folders.annotate(day=TruncDate("created_at"))
               .values("day", "route").annotate(n=Count("id")).order_by("day")):
@@ -90,6 +94,7 @@ def stats(request):
         row[r["route"]] = r["n"]
 
     # Score histogram in 0.05-wide buckets, split by route
+    # This builds the histogram. It fetches the score and route of every scored folder and counts them into buckets in Python:
     bins = {}
     for score, route in folders.exclude(final_score__isnull=True).values_list("final_score", "route"):
         start = min(int(score * 20), 19) / 20
@@ -153,6 +158,8 @@ class FolderDetail(generics.RetrieveAPIView):
     serializer_class = FolderDetailSerializer
 
 
+
+# this is for front end,  give latest folder in review state, means next on to proceed
 @docs.REVIEW_NEXT
 @api_view(["GET"])
 def review_next(request):
@@ -164,7 +171,7 @@ def review_next(request):
     data["queue_left"] = Folder.objects.filter(route=Route.REVIEW).count()
     return Response(data)
 
-
+# main idea is each folder is passed to  review what the result decided by  apply_review function
 @docs.REVIEW
 @api_view(["POST"])
 def review_folder(request, pk):

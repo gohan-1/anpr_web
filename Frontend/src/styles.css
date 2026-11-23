@@ -128,6 +128,22 @@ input, select { font: inherit; color: var(--ink); background: var(--surface); bo
 .correct__row { display: flex; gap: .5rem; }
 .correct input { font: 600 1.1rem/1 var(--plate); letter-spacing: .06em; text-transform: uppercase; width: 15ch; min-width: 0; }
 .block { margin-bottom: 1.75rem; }
+.camjson { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.25rem; }
+.camjson__plate { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: .75rem; }
+.camjson__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .5rem 1rem; margin: 0 0 .75rem; padding-bottom: .75rem; border-bottom: 1px solid var(--line); }
+.camjson__grid div { min-width: 0; font-size: .9rem; }
+.camjson__grid dt { color: var(--muted); font-size: .8rem; }
+.camjson__grid dd { margin: 0; overflow-wrap: anywhere; }
+.camjson summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+.camjson pre { margin: .5rem 0 0; padding: .75rem; max-height: 22rem; overflow: auto; font-size: .8rem; background: var(--concrete); border: 1px solid var(--line); border-radius: var(--radius); }
+.apires { margin-top: .7rem; padding-top: .6rem; border-top: 1px solid var(--line); }
+.apires__title { margin: 0 0 .4rem; font-size: .8rem; font-weight: 600; color: var(--muted); }
+.apires__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem .75rem; margin: 0 0 .6rem; }
+.apires__grid div { min-width: 0; font-size: .85rem; }
+.apires__grid dt { color: var(--muted); font-size: .75rem; }
+.apires__grid dd { margin: 0; overflow-wrap: anywhere; }
+.apires summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+.apires pre { margin: .4rem 0 0; padding: .6rem; max-height: 18rem; overflow: auto; font-size: .75rem; background: var(--concrete); border: 1px solid var(--line); border-radius: var(--radius); }
 .candidates { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .6rem; }
 .candidate { display: flex; flex-direction: column; align-items: flex-start; gap: .35rem; padding: .6rem .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; font: inherit; color: var(--ink); text-align: left; }
 .candidate:hover:not(:disabled) { border-color: var(--asphalt-2); }

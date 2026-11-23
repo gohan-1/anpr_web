@@ -9,7 +9,7 @@ from rest_framework import serializers
 
 from pipeline.config import load_config
 
-from .models import Folder, Image, Job
+from .models import Folder, Image, IntakeFolder, Job
 
 
 class ImageSerializer(serializers.ModelSerializer):
@@ -17,7 +17,7 @@ class ImageSerializer(serializers.ModelSerializer):
     class Meta:
         model = Image
         fields = ["id", "file_name", "is_duplicate", "is_corrupt", "quality", "plate",
-                  "confidence", "final_score", "api_error"]
+                  "confidence", "final_score", "api_error", "api_response"]
 
 
 class FolderListSerializer(serializers.ModelSerializer):
@@ -39,11 +39,27 @@ class FolderDetailSerializer(FolderListSerializer):
     """Full version for the review screen: includes every image."""
     images = serializers.SerializerMethodField()
     min_quality = serializers.SerializerMethodField()   # so React can flag low-quality images
+    camera_json_file = serializers.SerializerMethodField()   # the folder's own .json file (camera reading)
+    camera_json = serializers.SerializerMethodField()
 
     class Meta(FolderListSerializer.Meta):
         fields = FolderListSerializer.Meta.fields + [
             "reason", "final_plate", "reviewed_plate", "reviewed_at", "best_image", "candidates",
-            "images", "min_quality"]
+            "images", "min_quality", "camera_json_file", "camera_json"]
+
+    def _intake(self, folder) -> dict:
+        """The folder's .json file as the reader stored it (on its IntakeFolder, matched by path)."""
+        if getattr(folder, "_intake_json", None) is None:
+            folder._intake_json = (IntakeFolder.objects.filter(path=folder.path)
+                                   .values("camera_json_file", "camera_json").first()) or {}
+        return folder._intake_json
+
+    def get_camera_json_file(self, folder) -> str:
+        return self._intake(folder).get("camera_json_file") or ""
+
+    @extend_schema_field(serializers.JSONField(allow_null=True))
+    def get_camera_json(self, folder):
+        return self._intake(folder).get("camera_json")
 
     def get_min_quality(self, folder) -> float:
         return load_config()["decision"]["min_quality"]

@@ -1,6 +1,8 @@
 from django.db import models
 
 
+
+
 class Route(models.TextChoices):
     PENDING = "pending", "Pending"
     PROCESSED = "processed", "Processed"     # OCR read and saved (no decision rules applied)
@@ -33,8 +35,8 @@ class Folder(models.Model):
     path = models.CharField(max_length=500, db_index=True)   # indexed: looked up by path
     processed_by = models.CharField(max_length=100, blank=True)  # bot name, or "" for Prefect runs
     name = models.CharField(max_length=255, db_index=True)
-    route = models.CharField(max_length=20, choices=Route.choices, default=Route.PENDING, db_index=True)
-    scenario = models.CharField(max_length=5, blank=True, db_index=True)
+    route = models.CharField(max_length=255, choices=Route.choices, default=Route.PENDING, db_index=True)
+    scenario = models.CharField(max_length=255, blank=True, db_index=True)
     reason = models.TextField(blank=True)
     final_plate = models.CharField(max_length=20, blank=True, db_index=True)
     final_score = models.FloatField(null=True, blank=True)
@@ -59,7 +61,9 @@ class Image(models.Model):
     is_corrupt = models.BooleanField(default=False)
     quality = models.FloatField(null=True, blank=True)
     quality_details = models.JSONField(default=dict, blank=True)
-    plate = models.CharField(max_length=20, blank=True)
+    plate_number = models.CharField(max_length=32, blank=True, db_index=True)
+    plate_code = models.CharField(max_length=32, blank=True, db_index=True)
+    plate_city = models.CharField(max_length=32, blank=True, db_index=True)
     confidence = models.FloatField(null=True, blank=True)
     final_score = models.FloatField(null=True, blank=True)
     api_response = models.JSONField(default=dict, blank=True)
@@ -187,15 +191,13 @@ class IntakeFolder(models.Model):
     failed_in = models.CharField(max_length=12, blank=True)       # stage it failed in (for "Retry")
     route_reason = models.CharField(max_length=255, blank=True)   # why it went to trip / llm / manual
     # OCR result of the folder: the highest-confidence plate any of its images gave
-    plate = models.CharField(max_length=20, blank=True)
+    plate_number = models.CharField(max_length=32, blank=True, db_index=True)
+    plate_code = models.CharField(max_length=32, blank=True, db_index=True)
+    plate_city = models.CharField(max_length=32, blank=True, db_index=True)
     confidence = models.FloatField(null=True, blank=True)
     read_at = models.DateTimeField(null=True, blank=True)    # when its last image was through OCR
     image_count = models.PositiveIntegerField(default=0)
     sent_to = models.CharField(max_length=100, blank=True)        # Kafka topic it was last published to
-    # The .json file the camera system put in the folder (its own plate reading), kept so
-    # it can be compared with the OCR answers later. Empty = no such file, or it wasn't valid JSON.
-    camera_json_file = models.CharField(max_length=255, blank=True)
-    camera_json = models.JSONField(null=True, blank=True)
     duplicate_count = models.PositiveIntegerField(default=0)
     total_bytes = models.BigIntegerField(default=0)
     folder_modified_at = models.DateTimeField(null=True)
@@ -244,7 +246,9 @@ class IntakeImage(models.Model):
     failed_in = models.CharField(max_length=12, blank=True)       # stage it failed in (for "Retry")
     cleaned_path = models.CharField(max_length=500, blank=True)   # written by the preprocessing stage
     # written by the OCR stage
-    plate = models.CharField(max_length=20, blank=True)
+    plate_number = models.CharField(max_length=32, blank=True, db_index=True)
+    plate_code = models.CharField(max_length=32, blank=True, db_index=True)
+    plate_city = models.CharField(max_length=32, blank=True, db_index=True)
     confidence = models.FloatField(null=True, blank=True)
     api_response = models.JSONField(default=dict, blank=True)
     read_by = models.CharField(max_length=50, blank=True)              # the OCR bot that read it
@@ -293,19 +297,19 @@ class OcrCall(models.Model):
     duration_ms = models.PositiveIntegerField(null=True, blank=True)
     status_code = models.PositiveSmallIntegerField(null=True, blank=True)        # empty = no answer at all
     ok = models.BooleanField(default=False, db_index=True)
-    plate = models.CharField(max_length=32, blank=True, db_index=True)       # as parse_response read it
-    plate_number = models.CharField(max_length=32, blank=True)               # the API's own fields, if it sent them
-    plate_code = models.CharField(max_length=32, blank=True)
-    plate_city = models.CharField(max_length=64, blank=True)
+    plate_number = models.CharField(max_length=32, blank=True, db_index=True)
+    plate_code = models.CharField(max_length=32, blank=True, db_index=True)
+    plate_city = models.CharField(max_length=32, blank=True, db_index=True)
     confidence = models.FloatField(null=True, blank=True)
     raw_response = models.JSONField(null=True, blank=True)    # the API's whole answer (long strings cut)
     error = models.TextField(blank=True)
+    # new
     image_path = models.CharField(max_length=500, blank=True)         # the exact file sent (cleaned or original)
     url = models.CharField(max_length=300, blank=True)                 # which API endpoint was called
-    request_bytes = models.PositiveIntegerField(null=True, blank=True)  # size of the image as sent (base64)
 
     class Meta:
         ordering = ["-called_at"]
 
     def __str__(self):
-        return f"{self.engine} {self.status_code or 'no answer'} {self.plate or '-'}"
+        plate = " ".join(p for p in (self.plate_code, self.plate_number) if p)
+        return f"{self.engine} {self.status_code or 'no answer'} {plate or '-'}"
