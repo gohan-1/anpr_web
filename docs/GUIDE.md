@@ -401,6 +401,9 @@ The environment is chosen by `--env NAME` on any command, else `ANPR_ENV`, else 
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9094` | `kafka:9092` inside Docker |
 | `PREFECT_API_URL` | – | where bots record batches (`http://prefect:4200/api` in Docker) |
 | `ANPR_USE_PREFECT` | `pipeline.use_prefect` | `0`/`1`; tests set `0` |
+| `ANPR_LOG_LEVEL` | – | `DEBUG`, `INFO` (default), `WARNING`, `ERROR`: how much the web app and bots log to the console |
+| `ANPR_LOG_DIR`, `ANPR_LOG_TO_FILES`, `ANPR_LOG_MAX_MB`, `ANPR_LOG_KEEP` | – | log files: folder (default `logs/`), on/off, size of one part (20 MB), old parts kept per process (10) |
+| `ANPR_TRACE` | – | functions always traced in depth, e.g. `core.ocr_results._decide`, or `*`; normally switched on the Logs page instead |
 | `ANPR_API_KEY` | `api.api_key` | the OCR API key |
 | `ANPR_CONFIG` | `config/settings.yaml` | use another settings file (tests, sandboxes) |
 | `BOT_API_USERNAME`, `BOT_API_PASSWORD`, `BOT_RATE_LIMIT` | – | Docker: the bot container's OCR account and rate limit (`envs/.env.ocr`) |

@@ -211,3 +211,58 @@ RETRY = extend_schema(
     examples=[_ex("Retry all failed images", {"level": "image"}, request=True),
               _ex("Retry two images", {"level": "image", "ids": [812, 813]}, request=True),
               _ex("Result", {"moved": 2, "folders_reopened": 1}, response=True, status=200)])
+
+
+# ============================================================================ Logs
+_LOG_FILE = inline_serializer("LogFile", {
+    "name": serializers.CharField(), "size_bytes": serializers.IntegerField(),
+    "current": serializers.BooleanField(help_text="false = an older part (name.log.1)"),
+    "modified_at": serializers.DateTimeField()})
+_LOG_ENTRY = inline_serializer("LogEntry", {
+    "time": serializers.DateTimeField(), "level": serializers.CharField(), "logger": serializers.CharField(),
+    "function": serializers.CharField(), "line": serializers.IntegerField(allow_null=True),
+    "where": serializers.CharField(help_text="module.function, e.g. core.ocr_results._decide"),
+    "trace": serializers.BooleanField(help_text="an in-depth line: a call, its result or its error"),
+    "message": serializers.CharField(), "file": serializers.CharField()})
+
+LOG_FILES = extend_schema(
+    tags=["Logs"], summary="The log files (one per process)",
+    description="The web app and every bot write their own file in the logs folder (ANPR_LOG_DIR).",
+    responses={200: inline_serializer("LogFiles", {
+        "saving": serializers.BooleanField(help_text="false: logs go to the console only"),
+        "level": serializers.CharField(), "folder": serializers.CharField(),
+        "files": serializers.ListField(child=_LOG_FILE)})})
+
+LOG_LINES = extend_schema(
+    tags=["Logs"], summary="Newest log lines, filtered",
+    parameters=[
+        OpenApiParameter("file", str, description="a file name from /api/logs/; empty or `all` = every current file, mixed by time"),
+        OpenApiParameter("level", str, enum=["DEBUG", "INFO", "WARNING", "ERROR"], description="this level and worse"),
+        OpenApiParameter("function", str, description="only this function, e.g. `core.ocr_results._decide`"),
+        OpenApiParameter("trace", bool, description="only in-depth lines (calls, results, errors of traced functions)"),
+        OpenApiParameter("q", str, description="words that must all be in the line, e.g. `decide folder=car_001`"),
+        OpenApiParameter("limit", int, description="how many lines (default 300, at most 2000)")],
+    responses={200: inline_serializer("LogLines", {
+        "file": serializers.CharField(), "entries": serializers.ListField(child=_LOG_ENTRY),
+        "matched": serializers.IntegerField(), "scanned": serializers.IntegerField(),
+        "older_lines_not_read": serializers.BooleanField(help_text="only the end of a big file is read"),
+        "functions": serializers.ListField(child=inline_serializer("LogFunctionCount", {
+            "name": serializers.CharField(), "lines": serializers.IntegerField()}))}),
+        400: OpenApiResponse(ERROR), 404: OpenApiResponse(ERROR, description="no such log file")})
+
+
+_TRACEABLE = inline_serializer("TraceableFunctions", {
+    "functions": serializers.ListField(child=inline_serializer("TraceableFunction", {
+        "name": serializers.CharField(), "module": serializers.CharField(), "function": serializers.CharField(),
+        "doc": serializers.CharField(), "traced": serializers.BooleanField(),
+        "always_on": serializers.BooleanField(help_text="switched on by ANPR_TRACE in the env file")})),
+    "applies_within_seconds": serializers.IntegerField()})
+
+LOG_FUNCTIONS = extend_schema(
+    tags=["Logs"], summary="Functions that can be traced in depth, and the switch",
+    description="A traced function logs every call: its inputs, its result and how long it took. "
+                "POST switches one function on or off; every bot follows within a few seconds.",
+    request=inline_serializer("TraceSwitch", {"name": serializers.CharField(), "traced": serializers.BooleanField()}),
+    responses={200: _TRACEABLE, 400: OpenApiResponse(ERROR)},
+    examples=[_ex("Trace the routing decision", {"name": "core.ocr_results._decide", "traced": True}, request=True),
+              _ex("Switch all off", {"name": "*", "traced": False}, request=True)])

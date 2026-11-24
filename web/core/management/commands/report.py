@@ -126,10 +126,10 @@ class Command(BaseCommand):
             iq = iq.filter(read_by=o["bot"])
         images = [{"file": fn, "folder": folder, "path": p, "bot": b or "-", "stage": st,
                    "seconds": ms / 1000 if ms is not None else None, "attempts": att or 0,
-                   "error": err if st == "failed" else "", "plate": pl}
-                  for fn, folder, p, b, st, ms, att, err, pl in iq.values_list(
+                   "error": err if st == "failed" else "", "plate": f"{code}{number}"}
+                  for fn, folder, p, b, st, ms, att, err, code, number in iq.values_list(
                       "file_name", "folder__name", "path", "read_by", "stage", "duration_ms", "api_attempts",
-                      "last_error", "plate").iterator(chunk_size=5000)]
+                      "last_error", "plate_code", "plate_number").iterator(chunk_size=5000)]
         timed = [i for i in images if i["seconds"] is not None]
 
         # Summary numbers

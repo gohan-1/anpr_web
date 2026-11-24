@@ -17,6 +17,7 @@ below; when Redis or Kafka replaces PostgreSQL later, only THIS file changes.
     set_enabled() switch a stage off (only preprocessing): its line is skipped
     first_image_stage() the line new images enter: "new", or "cleaned" when preprocessing is off
 """
+import logging
 from datetime import timedelta
 
 from django.db import IntegrityError, connection, transaction
@@ -24,8 +25,11 @@ from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
 
 from pipeline.stages import IMAGE_FINISHED, STAGES
+from pipeline.tracing import traced
 
 from .models import Bot, IntakeFolder, IntakeImage, StageMinute, StageSettings
+
+logger = logging.getLogger(__name__)
 
 # Settings the Pipeline page may change, with their allowed range. Everything else in
 # settings.yaml "stages:" can only be changed in the file.
@@ -88,7 +92,10 @@ def save_settings(stage: str, changes: dict, user: str = "") -> dict:
         row.save()
     if enabled is not None:
         set_enabled(stage, enabled, user)
-    return settings_of(stage)
+    now = settings_of(stage)
+    logger.info("settings changed stage=%s by=%s changes=%s enabled=%s -> now=%s", stage, user or "-", changes,
+                enabled, now)
+    return now
 
 
 def is_enabled(stage: str) -> bool:
@@ -141,6 +148,7 @@ def model_of(stage: str):
 
 
 # ---------------------------------------------------------------- taking work
+@traced
 def take(stage: str, bot: str, size: int) -> list:
     """Gives this bot up to `size` waiting items, lowest priority number (low accuracy) first.
 
@@ -161,6 +169,7 @@ def take(stage: str, bot: str, size: int) -> list:
             return []
         Model.objects.filter(id__in=ids, stage=s.waits_in).update(
             stage=s.working, taken_by=bot, taken_at=timezone.now(), attempts=F("attempts") + 1)
+    logger.debug("take stage=%s bot=%s asked=%d took=%d ids=%s", stage, bot, size, len(ids), ids)
     return list(Model.objects.filter(id__in=ids, stage=s.working, taken_by=bot).order_by("priority", "id"))
 
 
@@ -197,16 +206,23 @@ def folder_images_held(stage: str, folder_id: int) -> bool:
 
 
 # ---------------------------------------------------------------- results
+@traced
 def finish(stage: str, item, bot: str, to: str, **fields) -> bool:
     """Moves a finished item to the line `to`. Returns False if the bot no longer held it
     (it was returned as stuck and maybe taken by another bot), so nothing is overwritten."""
     s = STAGES[stage]
     extra = {"finished_at": timezone.now()} if s.level == "folder" and to in ("done", "manual") else {}
     # attempts restarts at 0: each stage gives an item its own max_attempts tries
-    return bool(model_of(stage).objects.filter(id=item.id, stage=s.working, taken_by=bot).update(
+    moved = bool(model_of(stage).objects.filter(id=item.id, stage=s.working, taken_by=bot).update(
         stage=to, taken_by="", taken_at=None, last_error="", attempts=0, **extra, **fields))
+    if moved:
+        logger.debug("finish stage=%s id=%s bot=%s -> %s", stage, item.id, bot, to)
+    else:
+        logger.warning("finish stage=%s id=%s bot=%s: no longer held by this bot, result NOT saved", stage, item.id, bot)
+    return moved
 
 
+@traced
 def fail(stage: str, item, bot: str, error: str, max_attempts: int) -> str:
     """Back to the line for another try, or 'failed' once it has had max_attempts."""
     s = STAGES[stage]
@@ -215,6 +231,8 @@ def fail(stage: str, item, bot: str, error: str, max_attempts: int) -> str:
     to = "failed" if attempts >= max_attempts else s.waits_in
     Model.objects.filter(id=item.id, stage=s.working, taken_by=bot).update(
         stage=to, taken_by="", taken_at=None, last_error=error[:2000], failed_in=stage if to == "failed" else "")
+    logger.warning("fail stage=%s id=%s bot=%s attempts=%d/%d -> %s error=%s", stage, item.id, bot, attempts,
+                   max_attempts, "FAILED (given up)" if to == "failed" else f"back to {to}", error[:300])
     return to
 
 
@@ -225,6 +243,7 @@ def release(stage: str, items, bot: str) -> int:
         stage=s.waits_in, taken_by="", taken_at=None, attempts=F("attempts") - 1)
 
 
+@traced
 def reclaim(stage: str, bot: str, max_attempts: int) -> int:
     """A bot that (re)starts gives back the items still held under its name: they come from
     its previous run, which crashed or was killed. Like return_stuck, but at once. An item
@@ -235,9 +254,13 @@ def reclaim(stage: str, bot: str, max_attempts: int) -> int:
         stage="failed", taken_by="", taken_at=None, failed_in=stage,
         last_error="Its bot stopped while working on it, on every attempt")
     back = held.filter(attempts__lt=max_attempts).update(stage=s.waits_in, taken_by="", taken_at=None)
+    if failed or back:
+        logger.warning("reclaim stage=%s bot=%s back_to_line=%d failed=%d (max_attempts=%d)", stage, bot, back, failed,
+                       max_attempts)
     return failed + back
 
 
+@traced
 def return_stuck(stage: str, minutes: float, max_attempts: int) -> int:
     """Items held longer than `minutes` (their bot died or hangs) go back to the line,
     or are failed if they've already used all their attempts."""
@@ -247,10 +270,14 @@ def return_stuck(stage: str, minutes: float, max_attempts: int) -> int:
     failed = stuck.filter(attempts__gte=max_attempts).update(
         stage="failed", taken_by="", taken_at=None, last_error="Its bot stopped responding", failed_in=stage)
     back = stuck.filter(attempts__lt=max_attempts).update(stage=s.waits_in, taken_by="", taken_at=None)
+    if failed or back:
+        logger.warning("stuck stage=%s back_to_line=%d failed=%d (stuck_after_minutes=%s max_attempts=%d)", stage, back,
+                       failed, minutes, max_attempts)
     return failed + back
 
 
 # ---------------------------------------------------------------- folders
+@traced
 def folders_ready(folder_ids) -> list[IntakeFolder]:
     """Folders still in 'reading' whose images are ALL finished (read, skipped or failed)."""
     busy = (IntakeImage.objects.filter(folder_id__in=folder_ids).exclude(stage__in=IMAGE_FINISHED)
@@ -258,12 +285,16 @@ def folders_ready(folder_ids) -> list[IntakeFolder]:
     return list(IntakeFolder.objects.filter(id__in=folder_ids, stage="reading").exclude(id__in=busy))
 
 
+@traced
 def route_folder(folder: IntakeFolder, to: str, reason: str) -> bool:
     """Moves a folder out of 'reading' exactly once. If two OCR bots finish the last two
     images of the same folder at the same moment, only one of them wins this update."""
     extra = {"finished_at": timezone.now()} if to in ("done", "manual", "failed") else {}
-    return bool(IntakeFolder.objects.filter(id=folder.id, stage="reading").update(
+    moved = bool(IntakeFolder.objects.filter(id=folder.id, stage="reading").update(
         stage=to, route_reason=reason[:255], **extra))
+    if moved:
+        logger.info("route folder=%s id=%s reading -> %s reason=%s", folder.name, folder.id, to, reason)
+    return moved
 
 
 # ---------------------------------------------------------------- monitoring
@@ -309,6 +340,7 @@ def line_stats() -> dict:
 REOPENABLE = ("needs_llm", "needs_trip", "manual", "failed")   # folder lines a retried image may reopen
 
 
+@traced
 def retry(level: str, ids=None) -> dict:
     """Sends failed items back to the line of the stage they failed in, with fresh attempts.
 

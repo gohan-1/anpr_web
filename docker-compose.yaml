@@ -33,6 +33,7 @@ services:
       - envs/.env.docker
     volumes:
       - ./config:/app/config:ro
+      - ./logs:/app/logs                  # log files, one per container (kept on your disk)
     depends_on:
       postgres:
         condition: service_healthy
@@ -45,6 +46,7 @@ services:
       - envs/.env.docker
     volumes:
       - ./config:/app/config:ro
+      - ./logs:/app/logs                  # log files, one per container (kept on your disk)
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -59,6 +61,7 @@ services:
       - envs/.env.docker
     volumes:
       - ./config:/app/config:ro
+      - ./logs:/app/logs                  # log files, one per container (kept on your disk)
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -96,6 +99,7 @@ services:
       ANPR_PRODUCER_STATE: /app/state/sent.txt
     volumes:
       - ./config:/app/config:ro
+      - ./logs:/app/logs                  # log files, one per container (kept on your disk)
       - ./data:/app/data:ro
       - producerstate:/app/state          # what was sent survives restarts
     depends_on:
@@ -114,6 +118,7 @@ services:
       - envs/.env.docker
     volumes:
       - ./config:/app/config:ro
+      - ./logs:/app/logs                  # log files, one per container (kept on your disk)
       - ./data:/app/data:ro
     depends_on:
       migrate:
@@ -130,6 +135,7 @@ services:
       - envs/.env.docker
     volumes:
       - ./config:/app/config:ro
+      - ./logs:/app/logs                  # log files, one per container (kept on your disk)
       - ./data:/app/data:ro
     depends_on:
       migrate:
@@ -145,6 +151,7 @@ services:
       - envs/.env.ocr                     # this file must exist (create it, even empty)
     volumes:
       - ./config:/app/config:ro
+      - ./logs:/app/logs                  # log files, one per container (kept on your disk)
       - ./data:/app/data:ro
     depends_on:
       migrate:
@@ -161,6 +168,7 @@ services:
       - envs/.env.docker
     volumes:
       - ./config:/app/config:ro
+      - ./logs:/app/logs                  # log files, one per container (kept on your disk)
       - ./data:/app/data:ro
     depends_on:
       migrate:
@@ -175,6 +183,7 @@ services:
       - envs/.env.docker
     volumes:
       - ./config:/app/config:ro
+      - ./logs:/app/logs                  # log files, one per container (kept on your disk)
       - ./data:/app/data:ro
     depends_on:
       migrate:

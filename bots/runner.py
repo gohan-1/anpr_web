@@ -21,6 +21,7 @@ Two ways bots are run (settings ANPR_BOTS_MANAGED_BY):
 """
 from __future__ import annotations
 
+import logging
 import os
 import signal
 import socket
@@ -42,8 +43,13 @@ from pipeline.stages import STAGES, next_line_of
 from .handlers import CONTEXTS, HANDLERS, BotContext, Outcome, payload_of
 
 
+logger = logging.getLogger(__name__)
+
+
 def log(bot_id: int, message: str, level: str = "info") -> None:
+    """A line in the bot's history on the Bots page, and the same line in the console log."""
     BotEvent.objects.create(bot_id=bot_id, message=message, level=level)
+    logger.log(getattr(logging, level.upper(), logging.INFO), "bot_id=%s %s", bot_id, message, stacklevel=2)
 
 
 class BaseBot:
@@ -166,7 +172,12 @@ class StageBot(BaseBot):
             while not self.should_stop():
                 if self.wait_while_paused():
                     continue
+                before = self.scfg
                 self.scfg = stage_queue.settings_of(self.stage)    # changes on the Pipeline page apply here
+                if batches == 0 and not getattr(self, "_settings_logged", False) or self.scfg != before:
+                    self._settings_logged = True
+                    logger.info("settings bot=%s stage=%s %s", self.name, self.stage,
+                                " ".join(f"{k}={v}" for k, v in sorted(self.scfg.items())))
                 if not self.refresh_account():
                     self.set_task("Waiting: this OCR bot has no API account (set it on the Bots page)")
                     self.nap(self.pipe["idle_sleep_seconds"] * 5)
@@ -182,8 +193,16 @@ class StageBot(BaseBot):
                     continue
                 batches += 1
                 self.set_task(f"Batch {batches}: {len(items)} items")
+                started = time.monotonic()
                 outcomes = self.process(items, batches)
+                worked = time.monotonic() - started
                 self.save(items, outcomes)
+                ok = sum(o.ok for o in outcomes)
+                logger.info("batch bot=%s stage=%s batch=%d items=%d ok=%d failed=%d seconds=%.2f per_item=%.2f "
+                            "(batch_size=%s parallel=%s rate_limit=%s)",
+                            self.name, self.stage, batches, len(items), ok, len(outcomes) - ok, worked,
+                            worked / max(len(items), 1), self.scfg.get("batch_size"), self.scfg.get("parallel", 4),
+                            self.ctx.limiter.per_second or "unlimited")
         finally:
             self.shutdown()
 

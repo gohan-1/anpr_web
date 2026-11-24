@@ -22,3 +22,6 @@ backups/
 # per-environment settings hold passwords: only the .example files are committed
 envs/.env.*
 !envs/.env.*.example
+
+# log files written by the web app and bots (ANPR_LOG_DIR)
+logs/

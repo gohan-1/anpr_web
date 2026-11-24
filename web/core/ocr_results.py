@@ -10,17 +10,41 @@ What happens to a folder once ALL its images are through OCR.
 This replaces the placeholder routing. With 4 OCR engines later (step 4), only `decide()`
 changes: it will count how many engines agree instead of looking at one confidence.
 """
+import logging
 from collections import Counter
 
 from django.db import transaction
 from django.utils import timezone
+from pipeline.tracing import traced
 
 from . import stage_queue
 from .models import Folder, Image, IntakeFolder, Route
 
+logger = logging.getLogger(__name__)
 
-def decide(images, cfg: dict) -> tuple[str, str, object]:
-    """(next line, reason, best image or None) for a folder's finished images."""
+
+def decide(images, cfg: dict, name: str = "") -> tuple[str, str, object]:
+    """(next line, reason, best image or None) for a folder's finished images.
+    `name` (the folder's name) is only used in the log lines."""
+    to, reason, best = _decide(images, cfg)
+    sure = cfg.get("trip_if_confidence_at_least", 0.85)
+    for i in images:                       # every value the decision was made from
+        logger.info("decide folder=%s image=%s stage=%s code=%s number=%s city=%s confidence=%s api_tries=%s error=%s",
+                    name or "-", getattr(i, "file_name", "-"), i.stage, getattr(i, "plate_code", "") or "-",
+                    getattr(i, "plate_number", "") or "-", getattr(i, "plate_city", "") or "-", i.confidence,
+                    getattr(i, "api_attempts", None), (getattr(i, "last_error", "") or "-")[:200])
+    read = [i for i in images if i.stage == "read"]
+    with_plate = [i for i in read if i.plate]
+    logger.info("decide folder=%s images=%d read=%d with_plate=%d best=%s best_confidence=%s agree=%d "
+                "trip_if_confidence_at_least=%s -> %s (%s)",
+                name or "-", len(images), len(read), len(with_plate), best.plate if best else "-",
+                best.confidence if best else None,
+                sum(1 for i in with_plate if best and i.plate == best.plate), sure, to, reason)
+    return to, reason, best
+
+
+@traced
+def _decide(images, cfg: dict) -> tuple[str, str, object]:
     read = [i for i in images if i.stage == "read"]
     if not read:
         return "manual", "No image could be read by the OCR API", None
@@ -35,19 +59,24 @@ def decide(images, cfg: dict) -> tuple[str, str, object]:
     return "needs_llm", f"Best read {best.plate} has confidence {best.confidence or 0:.2f}, below {sure}", best
 
 
+@traced
 def finish_folder(folder: IntakeFolder, cfg: dict) -> bool:
     """Routes the folder and saves its result, exactly once (False if another bot already did)."""
     images = list(folder.images.all())
-    to, reason, best = decide(images, cfg)
+    to, reason, best = decide(images, cfg, folder.name)
     with transaction.atomic():
         if not stage_queue.route_folder(folder, to, reason):
+            logger.debug("decide folder=%s: another bot already routed it, nothing saved", folder.name)
             return False
         IntakeFolder.objects.filter(pk=folder.pk).update(
-            plate=best.plate if best else "", confidence=best.confidence if best else None, read_at=timezone.now())
+            plate_number=best.plate_number if best else "", plate_code=best.plate_code if best else "",
+            plate_city=best.plate_city if best else "",
+            confidence=best.confidence if best else None, read_at=timezone.now())
         save_result(folder, images, reason)
     return True
 
 
+@traced
 def save_result(folder: IntakeFolder, images, reason: str) -> Folder:
     """Writes (or rewrites, when a folder is processed again) its row on the Folders page."""
     Folder.objects.filter(path=folder.path).delete()          # its images go with it
@@ -56,14 +85,18 @@ def save_result(folder: IntakeFolder, images, reason: str) -> Folder:
                                    processed_by=", ".join(name for name, _ in readers.most_common()))
     Image.objects.bulk_create([
         Image(folder=result, path=i.path, file_name=i.file_name, sha256=i.sha256, is_duplicate=i.is_duplicate,
-              plate=i.plate, confidence=i.confidence, final_score=i.confidence, api_response=i.api_response,
+              plate_number=i.plate_number, plate_code=i.plate_code, plate_city=i.plate_city,
+              confidence=i.confidence, final_score=i.confidence, api_response=i.api_response,
               api_error=i.last_error if i.stage == "failed" else "", duration_ms=i.duration_ms,
               api_attempts=i.api_attempts)
         for i in images])
-    best = result.images.exclude(plate="").order_by("-confidence").first()
+    best = result.images.exclude(plate_number="").order_by("-confidence").first()
     answered = any(i.stage == "read" for i in images)
     result.route = Route.PROCESSED if answered else Route.FAILED
     if best:
-        result.final_plate, result.final_score, result.best_image = best.plate, best.confidence, best
+        result.final_plate, result.final_score, result.best_image = best.plate[:20], best.confidence, best
     result.save()
+    logger.info("result saved folder=%s route=%s final_plate=%s final_score=%s images=%d read_by=%s",
+                folder.name, result.route, result.final_plate or "-", result.final_score, len(images),
+                result.processed_by or "-")
     return result

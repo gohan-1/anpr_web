@@ -155,7 +155,7 @@ def test_registered_images_enter_the_first_line():
     assert folders == {"car_1": "reading", "car_2": "reading", "empty_car": "manual"}
 
 
-def test_the_folders_json_file_is_stored_and_is_not_an_image():
+def test_the_folders_json_file_is_not_an_image():
     folder = make_folder(LOW, "car_1")
     (folder / "car_1_1001.json").write_text('{"correction": {"anpr": {"category": "R", "text": "87728"}}}')
     broken = make_folder(LOW, "car_2")
@@ -163,9 +163,6 @@ def test_the_folders_json_file_is_stored_and_is_not_an_image():
     make_folder(LOW, "car_3")                                      # no json file at all
     scan_source(LOW_SRC, Shard.parse("1/1"), "test", extensions=EXT | {".json"}, min_age_seconds=0, workers=4)
     rows = {f.name: f for f in IntakeFolder.objects.all()}
-    assert rows["car_1"].camera_json_file == "car_1_1001.json"
-    assert rows["car_1"].camera_json["correction"]["anpr"]["text"] == "87728"
-    assert (rows["car_2"].camera_json_file, rows["car_2"].camera_json) == ("car_2.json", None)
-    assert (rows["car_3"].camera_json_file, rows["car_3"].camera_json) == ("", None)
+    assert set(rows) == {"car_1", "car_2", "car_3"}                # a broken or missing .json never blocks a folder
     assert not IntakeImage.objects.filter(file_name__endswith=".json").exists()     # never sent to OCR
     assert rows["car_1"].image_count == 2

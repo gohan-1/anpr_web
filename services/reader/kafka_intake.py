@@ -19,12 +19,16 @@ WHY a relative "folder": on the laptop the images live at <project>/data/..., in
 """
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone as dt_timezone
 from pathlib import Path
+from pipeline.tracing import traced
 
 from .scanner import FolderInfo, ImageInfo, Source, _fingerprint, read_camera_json, register
+
+logger = logging.getLogger(__name__)
 
 
 class BadMessage(Exception):
@@ -104,6 +108,7 @@ def read_images(path: Path, files: list[Path]) -> FolderInfo:
     return info
 
 
+@traced
 def handle_message(data, *, root: Path, extensions: set[str], priorities: dict[str, int],
                    instance: str, first_stage: str, wait_seconds: float) -> IntakeResult:
     """Checks, reads and registers one folder. Raises BadMessage for messages that can
@@ -113,6 +118,8 @@ def handle_message(data, *, root: Path, extensions: set[str], priorities: dict[s
     info = read_images(path, files)
     source = Source(name="kafka", path=root, accuracy=accuracy, priority=priorities[accuracy])
     registered = register(info, source, instance, first_stage)    # False = already registered
+    logger.info("kafka message folder_id=%s accuracy=%s priority=%s images=%d registered=%s path=%s",
+                folder_id, accuracy, source.priority, len(info.images), registered, info.path)
     return IntakeResult(folder_id, registered, len(info.images), info.path)
 
 

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -29,6 +30,9 @@ from pathlib import Path
 from django.db import IntegrityError, transaction
 
 from core.models import IntakeFolder, IntakeImage
+from pipeline.tracing import traced
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------- sharding
@@ -120,6 +124,7 @@ def _fingerprint(path: str) -> str:
     return h.hexdigest()
 
 
+@traced
 def read_folder(path: str, extensions: set[str]) -> FolderInfo:
     """Reads one folder's images. Runs in a worker thread: no database access here."""
     folder = Path(path)
@@ -145,6 +150,7 @@ def read_folder(path: str, extensions: set[str]) -> FolderInfo:
 
 
 # ---------------------------------------------------------------- registering
+@traced
 def register(info: FolderInfo, source: Source, instance: str, first_stage: str | None = None) -> bool:
     """Saves the folder and its images together. Returns False if it was already registered.
     first_stage: the line the images enter; None = ask stage_queue ("new", or "cleaned" when
@@ -161,7 +167,6 @@ def register(info: FolderInfo, source: Source, instance: str, first_stage: str |
                 duplicate_count=len(info.images) - len(usable),
                 total_bytes=sum(i.size_bytes for i in info.images),
                 folder_modified_at=info.modified_at, discovered_by=instance,
-                camera_json_file=info.camera_json_file, camera_json=info.camera_json,
                 # a folder with no usable image can't be read: straight to a person
                 stage=IntakeFolder.Stage.READING if usable else IntakeFolder.Stage.MANUAL,
                 route_reason="" if usable else "No usable images in the folder")
@@ -173,8 +178,14 @@ def register(info: FolderInfo, source: Source, instance: str, first_stage: str |
                             priority=source.priority,
                             stage=IntakeImage.Stage.SKIPPED if i.is_duplicate else first_stage)
                 for i in info.images])
+        logger.info("folder registered folder=%s source=%s accuracy=%s priority=%s images=%d duplicates=%d "
+                    "bytes=%d stage=%s images_enter=%s by=%s path=%s",
+                    info.name, source.name, source.accuracy, source.priority, len(info.images),
+                    len(info.images) - len(usable), sum(i.size_bytes for i in info.images), folder.stage,
+                    first_stage, instance, info.path)
         return True
     except IntegrityError:                       # another reader copy registered it a moment earlier
+        logger.debug("folder=%s was registered by another reader a moment earlier", info.name)
         return False
 
 
@@ -193,6 +204,7 @@ class ScanResult:
     seconds: float = 0.0
 
 
+@traced
 def scan_source(source: Source, shard: Shard, instance: str, *, extensions: set[str],
                 min_age_seconds: int, workers: int, batch_size: int = 1000) -> ScanResult:
     from core.stage_queue import first_image_stage
@@ -236,4 +248,13 @@ def scan_source(source: Source, shard: Shard, instance: str, *, extensions: set[
                     result.already_known += 1
 
     result.seconds = round(time.monotonic() - started, 2)
+    # a scan that found nothing new is only shown at DEBUG: it happens every few seconds
+    logger.log(logging.INFO if result.registered or result.errors else logging.DEBUG,
+               "scan source=%s shard=%s seen=%d other_shard=%d already_known=%d too_new=%d registered=%d images=%d "
+               "bytes=%d errors=%d seconds=%s (min_folder_age_seconds=%s read_workers=%s)",
+               source.name, shard, result.seen, result.other_shard, result.already_known, result.too_new,
+               result.registered, result.images, result.bytes, len(result.errors), result.seconds,
+               min_age_seconds, workers)
+    for error in result.errors:
+        logger.warning("scan source=%s error: %s", source.name, error)
     return result

@@ -53,7 +53,7 @@ class ApiTests(APITestCase):
         self.ok = Folder.objects.create(job=job, path="/d/b", name="car_b", route=Route.ACCEPTED,
                                         scenario="S1", final_plate="KA01CD5678", final_score=0.95)
         Image.objects.create(folder=self.low, path="/missing.jpg", file_name="cam_1.jpg", sha256="x",
-                             quality=0.8, plate="MH12AB1234", confidence=0.7, final_score=0.73)
+                             quality=0.8, plate_number="MH12AB1234", confidence=0.7, final_score=0.73)
 
     def login(self):
         r = self.client.post("/api/auth/login/", {"username": "sam", "password": "pass12345"}, format="json")
@@ -199,7 +199,7 @@ def registered(name, stage="done", image_stage="read"):
     f = IntakeFolder.objects.create(path=f"/d/{name}", name=name, source="t", accuracy="high", priority=1,
                                     image_count=1, stage=stage)
     IntakeImage.objects.create(folder=f, file_name="a.jpg", path=f"/d/{name}/a.jpg", size_bytes=1, sha256=name,
-                               modified_at=timezone.now(), stage=image_stage, plate="AB12", confidence=0.9,
+                               modified_at=timezone.now(), stage=image_stage, plate_number="AB12", confidence=0.9,
                                read_by="ocr-1")
     save_result(f, list(f.images.all()), "test")
     return f
@@ -335,7 +335,7 @@ class AdminPagesTests(TestCase):
         f = IntakeFolder.objects.create(path="/d/a", name="a", source="t", accuracy="high", priority=1)
         image = IntakeImage.objects.create(folder=f, file_name="x.jpg", path="/d/a/x.jpg", size_bytes=1, sha256="s",
                                            modified_at=timezone.now())
-        OcrCall.objects.create(image=image, called_at=timezone.now(), status_code=200, ok=True, plate="R87728")
+        OcrCall.objects.create(image=image, called_at=timezone.now(), status_code=200, ok=True, plate_code="R", plate_number="87728")
         StageMinute.objects.create(stage="ocr", minute=timezone.now())
         StageSettings.objects.create(stage="ocr", values={"batch_size": 5})
         result = Folder.objects.create(path="/d/a", name="a")
@@ -369,3 +369,122 @@ class ApiDocsTests(APITestCase):
         self.assertEqual(self.client.get("/api/redoc/").status_code, 200)
         self.assertEqual(self.client.get("/api/schema/").status_code, 200)
 
+from .models import TracedFunction  # noqa: E402
+
+
+class LogApiTests(APITestCase):
+    """The Logs page reads the log files: listed, filtered, and never a file outside the folder."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.dir, ignore_errors=True))
+        (self.dir / "ocr-1.log").write_text(
+            "2026-11-23 10:00:01,100 INFO    bots.handlers: ocr image=a.jpg folder_id=1 -> code=R number=87728\n"
+            "2026-11-23 10:00:03,300 ERROR   bots.runner: bot_id=1 1 of 3 items failed\n"
+            "Traceback (most recent call last):\n"
+            "  boom\n")
+        (self.dir / "web.log").write_text(
+            "2026-11-23 10:00:02,200 INFO    core.ocr_results: decide folder=car_1 images=3 -> needs_trip\n")
+        (self.dir / "ocr-1.log.1").write_text("2026-11-22 09:00:00,000 INFO    bots.runner: old part\n")
+        (self.dir / "secret.txt").write_text("not a log")
+        user = get_user_model().objects.create_user("logs", password="x")
+        self.client.force_authenticate(user)
+        settings_now = override_settings(LOG_DIR=self.dir, LOG_FILE=self.dir / "web.log", TIME_ZONE="UTC")
+        settings_now.enable()
+        self.addCleanup(settings_now.disable)
+
+    def test_files_are_listed_without_other_files(self):
+        r = self.client.get("/api/logs/")
+        self.assertEqual([f["name"] for f in r.data["files"]], ["ocr-1.log", "web.log", "ocr-1.log.1"])
+        self.assertTrue(r.data["saving"])
+
+    def test_all_files_are_mixed_by_time_newest_first(self):
+        r = self.client.get("/api/logs/lines/")
+        self.assertEqual([e["file"] for e in r.data["entries"]], ["ocr-1.log", "web.log", "ocr-1.log"])
+        self.assertIn("Traceback", r.data["entries"][0]["message"])            # the traceback stays with its line
+        self.assertEqual(r.data["entries"][0]["time"], "2026-11-23T10:00:03.300000Z")
+
+    def test_level_and_words_filter(self):
+        r = self.client.get("/api/logs/lines/", {"level": "ERROR"})
+        self.assertEqual([e["level"] for e in r.data["entries"]], ["ERROR"])
+        r = self.client.get("/api/logs/lines/", {"q": "DECIDE folder=car_1"})
+        self.assertEqual((r.data["matched"], r.data["scanned"]), (1, 3))
+        r = self.client.get("/api/logs/lines/", {"file": "ocr-1.log.1"})
+        self.assertEqual(r.data["entries"][0]["message"], "old part")
+
+    def test_only_log_files_of_the_folder_can_be_read(self):
+        for name in ("../settings.py", "secret.txt", "/etc/passwd", "nothing.log"):
+            self.assertEqual(self.client.get("/api/logs/lines/", {"file": name}).status_code, 404)
+        self.assertEqual(self.client.get("/api/logs/lines/", {"level": "LOUD"}).status_code, 400)
+
+    def test_login_is_needed(self):
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get("/api/logs/").status_code, 401)
+        self.assertEqual(self.client.get("/api/logs/lines/").status_code, 401)
+        self.assertEqual(self.client.get("/api/logs/functions/").status_code, 401)
+
+    def test_lines_of_one_function(self):
+        (self.dir / "ocr-2.log").write_text(
+            "2026-11-23 11:00:00,000 INFO    core.ocr_results _decide:45: TRACE call images=[] cfg={}\n"
+            "2026-11-23 11:00:00,001 INFO    core.ocr_results _decide:45: TRACE return ('manual', 'x', None) seconds=0.0001\n"
+            "2026-11-23 11:00:00,002 INFO    core.ocr_results decide:31: decide folder=car_1 -> manual\n")
+        r = self.client.get("/api/logs/lines/", {"function": "core.ocr_results._decide"})
+        self.assertEqual([(e["function"], e["line"], e["trace"]) for e in r.data["entries"]],
+                         [("_decide", 45, True), ("_decide", 45, True)])
+        self.assertIn({"name": "core.ocr_results._decide", "lines": 2}, r.data["functions"])
+        self.assertEqual(self.client.get("/api/logs/lines/", {"trace": "1"}).data["matched"], 2)
+        old = self.client.get("/api/logs/lines/", {"file": "web.log"}).data["entries"][0]     # a line without a function
+        self.assertEqual((old["function"], old["where"]), ("", "core.ocr_results"))
+
+
+class TracingTests(APITestCase):
+    """A function switched to "detailed" on the Logs page logs every call: inputs, result, time."""
+
+    def setUp(self):
+        from pipeline import tracing
+        self.client.force_authenticate(get_user_model().objects.create_user("tracer", password="x"))
+        self.addCleanup(lambda: (TracedFunction.objects.all().delete(), tracing.refresh(force=True)))
+
+    def decide(self):
+        from types import SimpleNamespace
+        from .ocr_results import _decide
+        image = SimpleNamespace(stage="read", plate="R87728", confidence=0.95, file_name="a.jpg")
+        return _decide([image], {"trip_if_confidence_at_least": 0.85, "api_key": "do-not-print"})
+
+    def test_switch_on_logs_the_call_and_its_result_then_off_is_silent(self):
+        names = [f["name"] for f in self.client.get("/api/logs/functions/").data["functions"]]
+        for expected in ("core.ocr_results._decide", "pipeline.api_client.parse_response", "bots.handlers.ocr",
+                         "services.reader.scanner.register", "core.stage_queue.take"):
+            self.assertIn(expected, names)
+        with self.assertNoLogs("core.ocr_results", level="INFO"):
+            self.decide()                                                    # off: nothing extra
+        r = self.client.post("/api/logs/functions/", {"name": "core.ocr_results._decide", "traced": True}, format="json")
+        self.assertTrue(next(f for f in r.data["functions"] if f["name"] == "core.ocr_results._decide")["traced"])
+        with self.assertLogs("core.ocr_results", level="INFO") as logs:
+            self.assertEqual(self.decide()[0], "needs_trip")
+        call, result = logs.records
+        self.assertEqual((call.funcName, result.funcName), ("_decide", "_decide"))   # filed under the function itself
+        self.assertIn("TRACE call images=[", call.getMessage())
+        self.assertIn("confidence=0.95", call.getMessage())
+        self.assertIn("'api_key': ***", call.getMessage())                   # secrets are never written
+        self.assertNotIn("do-not-print", call.getMessage())
+        self.assertIn("TRACE return ('needs_trip'", result.getMessage())
+        self.assertIn("seconds=", result.getMessage())
+        self.client.post("/api/logs/functions/", {"name": "*", "traced": False}, format="json")
+        with self.assertNoLogs("core.ocr_results", level="INFO"):
+            self.decide()
+
+    def test_an_error_inside_a_traced_function_is_logged_and_still_raised(self):
+        from .ocr_results import _decide
+        self.client.post("/api/logs/functions/", {"name": "core.ocr_results._decide", "traced": True}, format="json")
+        with self.assertLogs("core.ocr_results", level="INFO") as logs, self.assertRaises(TypeError):
+            _decide(None, {})
+        self.assertIn("TRACE raised TypeError", logs.records[-1].getMessage())
+        self.assertIsNotNone(logs.records[-1].exc_info)
+
+    def test_unknown_function_is_refused(self):
+        r = self.client.post("/api/logs/functions/", {"name": "os.system", "traced": True}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(TracedFunction.objects.count(), 0)

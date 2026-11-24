@@ -22,3 +22,6 @@ web/db.sqlite3
 .pytest_cache/
 .run/
 unused/
+
+# log files written by the web app and bots (ANPR_LOG_DIR)
+logs/

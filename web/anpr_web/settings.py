@@ -239,6 +239,87 @@ if BOTS_MANAGED_BY not in ("supervisor", "docker"):
     from django.core.exceptions import ImproperlyConfigured
     raise ImproperlyConfigured("ANPR_BOTS_MANAGED_BY must be 'supervisor' or 'docker'")
 
+# ---- Logging ---------------------------------------------------------------------------
+# Every event is ONE line, values as key=value so they are easy to search
+# (grep "decide " logs/*.log, grep "folder=car_001" logs/*.log). It goes to two places:
+#
+#   1. the console:  `make docker-logs SERVICE=bot-ocr` in Docker, .run/<service>.log with `make start`
+#   2. a FILE per process in logs/ (kept after a restart, cut into parts so the disk never fills):
+#        logs/web.log          the API (runserver)
+#        logs/supervisor.log   the bot supervisor        logs/housekeeper.log  (Docker)
+#        logs/ocr-1.log        one file per bot, named like the bot
+#        logs/commands.log     one-off commands (migrate, report, reprocess ...)
+#      A file that reaches ANPR_LOG_MAX_MB is renamed ocr-1.log.1 (then .2 ...) and a new one
+#      starts; only the newest ANPR_LOG_KEEP old parts are kept.
+#
+#   ANPR_LOG_LEVEL=INFO     (default) every decision and result with its values
+#   ANPR_LOG_LEVEL=DEBUG    also every queue move, quiet scans and the OCR API's full answer
+#   ANPR_LOG_LEVEL=WARNING  only problems
+#   ANPR_LOG_DIR=logs       where the files go (relative paths start from the project folder)
+#   ANPR_LOG_TO_FILES=false console only (tests never write files)
+#   ANPR_LOG_MAX_MB=20      size of one file part          ANPR_LOG_KEEP=10   old parts kept per process
+LOG_LEVEL = os.environ.get("ANPR_LOG_LEVEL", "INFO").strip().upper()
+if LOG_LEVEL not in ("DEBUG", "INFO", "WARNING", "ERROR"):
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured("ANPR_LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR")
+
+
+def _log_file_name(argv: list[str]) -> str:
+    """Which file this process writes: its bot name, or what kind of process it is."""
+    import re
+    import socket
+    if "--stage" in argv[:-1]:                               # python -m bots --stage ocr [--name ocr-1]
+        stage = argv[argv.index("--stage") + 1]
+        name = argv[argv.index("--name") + 1] if "--name" in argv[:-1] else f"{stage}-{socket.gethostname()}"[:50]
+    elif Path(argv[0]).name == "manage.py":
+        name = {"runserver": "web", "bot_supervisor": "supervisor", "housekeeper": "housekeeper"}.get(
+            argv[1] if len(argv) > 1 else "", "commands")
+    else:                                                    # a WSGI server, a script in scripts/
+        name = Path(argv[0]).stem or "app"
+        name = "web" if name in ("gunicorn", "uvicorn", "daphne") else name
+    return re.sub(r"[^A-Za-z0-9._-]", "_", name) + ".log"
+
+
+LOG_DIR = Path(os.environ.get("ANPR_LOG_DIR", "logs")).expanduser()
+if not LOG_DIR.is_absolute():
+    LOG_DIR = PROJECT_ROOT / LOG_DIR
+LOG_TO_FILES = (env_bool("ANPR_LOG_TO_FILES", default=True)
+                and sys.argv[1:2] != ["test"] and "pytest" not in sys.modules)
+LOG_FILE = None
+if LOG_TO_FILES:
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        if not os.access(LOG_DIR, os.W_OK):
+            raise PermissionError(f"no permission to write in {LOG_DIR}")
+        LOG_FILE = LOG_DIR / _log_file_name(sys.argv)
+    except OSError as exc:                                   # never stop the app because of a log folder
+        print(f"WARNING: logs are NOT saved to files ({type(exc).__name__}: {exc}); console only", file=sys.stderr)
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    # time, level, where (module function:line), then the message
+    "formatters": {"line": {"format": "%(asctime)s %(levelname)-7s %(name)s %(funcName)s:%(lineno)d: %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "line"}},
+    "root": {"handlers": ["console"], "level": LOG_LEVEL},
+    "loggers": {
+        # libraries that print a line per request: only their problems
+        "httpx": {"level": "WARNING"}, "httpcore": {"level": "WARNING"},
+        "kafka": {"level": "WARNING"}, "urllib3": {"level": "WARNING"},
+        "django.db.backends": {"level": "WARNING"},      # no SQL, even at DEBUG
+    },
+}
+if LOG_FILE:
+    LOGGING["handlers"]["file"] = {
+        "class": "logging.handlers.RotatingFileHandler", "formatter": "line", "filename": str(LOG_FILE),
+        "maxBytes": int(float(os.environ.get("ANPR_LOG_MAX_MB", "20")) * 1024 * 1024),
+        "backupCount": int(os.environ.get("ANPR_LOG_KEEP", "10")), "encoding": "utf-8",
+        "delay": True,                                       # the file appears with its first line
+    }
+    LOGGING["root"]["handlers"].append("file")
+    # requests the web app answered: Django prints them with its own handler, send them to the file too
+    LOGGING["loggers"]["django.server"] = {"handlers": ["console", "file"], "level": "INFO", "propagate": False}
+
 # ---- API documentation (Swagger UI at /api/docs/, ReDoc at /api/redoc/) -------------------
 # On by default locally; on a server only when ANPR_API_DOCS=true (it lists every endpoint).
 API_DOCS = env_bool("ANPR_API_DOCS", default=DEBUG)

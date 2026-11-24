@@ -6,6 +6,7 @@ import Folders from "./pages/Folders.jsx";
 import Review from "./pages/Review.jsx";
 import Bots from "./pages/Bots.jsx";
 import Pipeline from "./pages/Pipeline.jsx";
+import Logs from "./pages/Logs.jsx";
 import EnvBadge, { ReadOnlyBanner } from "./components/EnvBadge.jsx";
 import Icon from "./components/Icon.jsx";
 
@@ -21,6 +22,7 @@ export default function App() {
         <Route path="folders/:id" element={<Review />} />
         <Route path="review" element={<Review />} />
         <Route path="bots" element={<Bots />} />
+        <Route path="logs" element={<Logs />} />
       </Route>
     </Routes>
   );
@@ -31,6 +33,7 @@ const NAV = [
   { to: "/pipeline", label: "Pipeline", icon: "flow" },
   { to: "/folders", label: "Folders", icon: "folder" },
   { to: "/bots", label: "Bots", icon: "bot" },
+  { to: "/logs", label: "Logs", icon: "log" },
   // Review hidden: decisions are switched off, bots only read and save OCR results.
 ];
 

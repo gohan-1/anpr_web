@@ -73,6 +73,11 @@ class Image(models.Model):
     api_attempts = models.PositiveSmallIntegerField(null=True, blank=True)  # OCR calls made (1 = first try)
     processed_at = models.DateTimeField(auto_now_add=True)
 
+    @property
+    def plate(self) -> str:
+        """Code and number as one text, e.g. "R87728" ("" when no plate was read)."""
+        return f"{self.plate_code}{self.plate_number}"
+
     def __str__(self):
         return self.file_name
 
@@ -212,6 +217,11 @@ class IntakeFolder(models.Model):
     def __str__(self):
         return f"{self.name} ({self.accuracy}, {self.stage})"
 
+    @property
+    def plate(self) -> str:
+        """Code and number as one text, e.g. "R87728" ("" when no plate was read)."""
+        return f"{self.plate_code}{self.plate_number}"
+
 
 class IntakeImage(models.Model):
     """One image inside an IntakeFolder, travelling through the image lines:
@@ -258,6 +268,11 @@ class IntakeImage(models.Model):
     class Meta:
         ordering = ["file_name"]
         indexes = [models.Index(fields=["stage", "priority", "id"], name="image_line_idx")]
+
+    @property
+    def plate(self) -> str:
+        """Code and number as one text, e.g. "R87728" ("" when no plate was read)."""
+        return f"{self.plate_code}{self.plate_number}"
 
 
 class StageMinute(models.Model):
@@ -313,3 +328,15 @@ class OcrCall(models.Model):
     def __str__(self):
         plate = " ".join(p for p in (self.plate_code, self.plate_number) if p)
         return f"{self.engine} {self.status_code or 'no answer'} {plate or '-'}"
+
+
+class TracedFunction(models.Model):
+    """A function whose calls are logged in depth (inputs, result, time): see pipeline/tracing.py.
+    A row = tracing is ON for that function; switched on the Logs page. Every bot re-reads
+    this table every few seconds, so a switch applies without restarting anything."""
+    name = models.CharField(max_length=200, unique=True)     # e.g. core.ocr_results._decide
+    enabled_by = models.CharField(max_length=150, blank=True)
+    enabled_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.name

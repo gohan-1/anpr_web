@@ -2,7 +2,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import api, bot_api
+from . import api, bot_api, log_api
 
 # A router creates all the URLs for a ViewSet automatically:
 #   /bots/  /bots/<id>/  /bots/<id>/start/  /bots/<id>/stop/  /bots/<id>/events/
@@ -25,5 +25,8 @@ urlpatterns = [
     path("pipeline/retry/", bot_api.pipeline_retry),
     path("pipeline/<str:stage>/scale/", bot_api.pipeline_scale),
     path("pipeline/<str:stage>/settings/", bot_api.pipeline_settings),
+    path("logs/", log_api.log_file_list),
+    path("logs/lines/", log_api.log_lines),
+    path("logs/functions/", log_api.log_functions),
     path("", include(router.urls)),
 ]

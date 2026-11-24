@@ -43,14 +43,14 @@ def main():
     from pipeline.config import reader_mode
     if args.stage == "reader" and reader_mode() == "kafka":
         from bots.kafka_reader import KafkaReaderBot      # only imported when Kafka is used
-        bot = KafkaReaderBot(args.name)
+        bot = KafkaReaderBot(name)
     elif args.stage == "reader":
         bot = ReaderBot(name, args.shard)
     elif stage_mode(args.stage) == "kafka":
         from bots.kafka_stage import KafkaStageBot           # e.g. OCR with ANPR_OCR_MODE=kafka
-        bot = KafkaStageBot(args.name, args.stage)
+        bot = KafkaStageBot(name, args.stage)
     else:
-        bot = StageBot(args.name, args.stage)
+        bot = StageBot(name, args.stage)
     bot.run()
 
 

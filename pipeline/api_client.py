@@ -2,7 +2,7 @@
 Plate-recognition API client.
 
 ADAPT `parse_response` to your API's real JSON shape. Everything else in the
-project only ever sees {"plate", "confidence", "raw"}.
+project only ever sees {"plate_number", "plate_code", "plate_city", "confidence", "raw"}.
 
 Every real call is also NOTED in the calling thread's notebook (pipeline/api_calls.py):
 successful, error answer, or no answer at all. The bot saves the notes as OcrCall rows
@@ -22,34 +22,54 @@ import httpx
 
 from pipeline import api_calls
 from pipeline.image_encoding import image_to_base64
+from pipeline.tracing import traced
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
-def parse_response(data: dict) -> tuple[str | None, float | None]:
-    """Turn the API's JSON into (plate, confidence 0..1). Edit this for your API.
+NO_PLATE = {"plate_number": "", "plate_code": "", "plate_city": "", "confidence": None}
 
-    Example shape assumed: {"results": [{"plate": "MH12AB1234", "score": 0.93}, ...]}
+
+def _confidence(value) -> float | None:
+    """A confidence as 0..1 (the API sends 0-100)."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value / 100 if value > 1 else value
+
+
+@traced
+def parse_response(data: dict) -> dict:
+    """Turn the API's JSON into {"plate_number", "plate_code", "plate_city", "confidence" 0..1}.
+    Edit this if the API changes.
+
+    The real API:  {"plate_": [{"text": "87728", "category": "R", "cityName": "Dubai", "confidance": 100, ...}]}
+    The mock:      {"results": [{"plate": "MH12AB1234", "score": 0.93}]}
+    Several plates in one image: the one the API is most sure of. None: every value empty.
     """
-    results = data.get("results") or []
-    if not results:
-        return None, None
-    best = max(results, key=lambda r: r.get("score", 0))
-    conf = best.get("score")
-    if conf is not None and conf > 1:      # some APIs return 0-100
-        conf = conf / 100
-    return best.get("plate"), conf
+    if not isinstance(data, dict):
+        return dict(NO_PLATE)
+    plates = [p for p in data.get("plate_") or [] if isinstance(p, dict) and p.get("text")]
+    if plates:
+        best = max(plates, key=lambda p: _confidence(p.get("confidance")) or 0)
+        return {"plate_number": str(best.get("text") or "").strip(),
+                "plate_code": str(best.get("category") or "").strip(),
+                "plate_city": str(best.get("cityName") or "").strip(),
+                "confidence": _confidence(best.get("confidance"))}
+    results = [r for r in data.get("results") or [] if isinstance(r, dict) and r.get("plate")]
+    if results:
+        best = max(results, key=lambda r: r.get("score") or 0)
+        return {**NO_PLATE, "plate_number": str(best["plate"]), "confidence": _confidence(best.get("score"))}
+    return dict(NO_PLATE)
 
 
 def _note(path, data, **call) -> None:
     """Adds one call to this thread's notebook (pipeline/api_calls.py). The bot saves the
     notes as OcrCall rows after the batch. `data` is the API's answer, or None if none came."""
-    answer = data if isinstance(data, dict) else {}
-    api_calls.add(image_path=str(path), raw_response=data,
-                  plate_number=str(answer.get("plate_number") or ""), plate_code=str(answer.get("plate_code") or ""),
-                  plate_city=str(answer.get("plate_city") or ""), **call)
+    api_calls.add(image_path=str(path), raw_response=data, **call)
 
 
+@traced
 def recognize(path: Path, cfg: dict, credentials: tuple[str, str] | None = None) -> dict:
     """Send one image. Raises on network/HTTP errors so the caller can retry.
 
@@ -75,9 +95,10 @@ def recognize(path: Path, cfg: dict, credentials: tuple[str, str] | None = None)
         resp = httpx.post(cfg["url"], json=body, auth=auth, timeout=cfg["timeout_seconds"])
     except httpx.HTTPError as exc:                       # no answer at all: timeout, connection refused...
         took = time.monotonic() - started
-        logger.warning("OCR API no answer for %s after %.2fs: %s: %s", name, took, type(exc).__name__, exc)
+        logger.warning("api call image=%s NO ANSWER seconds=%.2f timeout=%ss url=%s error=%s: %s",
+                       name, took, cfg["timeout_seconds"], cfg["url"], type(exc).__name__, exc)
         _note(path, None, **common, status_code=None, ok=False, duration_ms=int(took * 1000),
-              plate="", confidence=None, error=f"{type(exc).__name__}: {exc}")
+              **NO_PLATE, error=f"{type(exc).__name__}: {exc}")
         raise
     took = time.monotonic() - started
 
@@ -88,17 +109,19 @@ def recognize(path: Path, cfg: dict, credentials: tuple[str, str] | None = None)
 
     if resp.is_error:
         # show the API's own explanation before raising (raise_for_status alone hides it)
-        logger.warning("OCR API %s for %s in %.2fs: %s", resp.status_code, name, took, resp.text[:1000])
+        logger.warning("api call image=%s status=%s seconds=%.2f answer=%s", name, resp.status_code, took, resp.text[:1000])
         _note(path, data, **common, status_code=resp.status_code, ok=False, duration_ms=int(took * 1000),
-              plate="", confidence=None, error=f"HTTP {resp.status_code}")
+              **NO_PLATE, error=f"HTTP {resp.status_code}")
         resp.raise_for_status()
 
-    plate, conf = parse_response(data)
-    logger.info("OCR API %s for %s in %.2fs -> plate=%s confidence=%s | response: %s",
-                resp.status_code, name, took, plate, conf, json.dumps(data, ensure_ascii=False)[:2000])
+    read = parse_response(data)
+    logger.info("api call image=%s status=%s seconds=%.2f request_bytes=%d -> code=%s number=%s city=%s confidence=%s",
+                name, resp.status_code, took, len(image), read["plate_code"] or "-", read["plate_number"] or "-",
+                read["plate_city"] or "-", read["confidence"])
+    logger.debug("api answer image=%s: %s", name, json.dumps(api_calls.trim(data), ensure_ascii=False)[:4000])
     _note(path, data, **common, status_code=resp.status_code, ok=True, duration_ms=int(took * 1000),
-          plate=plate or "", confidence=conf, error="")
-    return {"plate": plate, "confidence": conf, "raw": data}
+          **read, error="")
+    return {**read, "raw": data}
 
 
 def _mock_response(path: Path) -> dict:
@@ -110,5 +133,4 @@ def _mock_response(path: Path) -> dict:
     else:
         plate = f"MH12AB{rng.randint(1000, 1003)}"
         data = {"results": [{"plate": plate, "score": round(rng.uniform(0.5, 0.99), 3)}]}
-    plate, conf = parse_response(data)
-    return {"plate": plate, "confidence": conf, "raw": data}
+    return {**parse_response(data), "raw": data}

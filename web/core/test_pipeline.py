@@ -291,13 +291,13 @@ class OcrStageTests(TestCase):
     def test_route_follows_the_confidence(self):
         imgs = list(IntakeImage.objects.order_by("id"))
         for i, (plate, conf) in zip(imgs, [("AB12", 0.95), ("AB12", 0.7), ("", None)]):
-            i.stage, i.plate, i.confidence = "read", plate, conf
+            i.stage, i.plate_number, i.confidence = "read", plate, conf
         cfg = {"trip_if_confidence_at_least": 0.9}
         self.assertEqual(decide(imgs, cfg)[0], "needs_trip")
         self.assertIn("2 image(s) agree", decide(imgs, cfg)[1])
         self.assertEqual(decide(imgs, {"trip_if_confidence_at_least": 0.99})[0], "needs_llm")
         for i in imgs:
-            i.plate = ""
+            i.plate_number = ""
         self.assertEqual(decide(imgs, cfg)[0], "manual")
         for i in imgs:
             i.stage = "failed"
@@ -322,8 +322,8 @@ class OcrStageTests(TestCase):
         class Answer:
             status_code, is_error, text = 200, False, ""
             def json(self):
-                return {"results": [{"plate": "R87728", "score": 0.9}], "plate_number": "87728",
-                        "plate_code": "R", "plate_city": "Dubai", "image": "x" * 5000}
+                return {"plate_": [{"text": "87728", "category": "R", "cityName": "Dubai", "confidance": 90}],
+                        "image": "x" * 5000}
 
         bot = ocr_bot()
         bot.ctx.api_cfg.update(mock=False, api_key="token", url="http://ocr.test/read", timeout_seconds=1)
@@ -338,9 +338,11 @@ class OcrStageTests(TestCase):
         self.assertEqual((failed.status_code, failed.raw_response), (None, None))
         self.assertIn("ConnectError", failed.error)
         call = OcrCall.objects.filter(ok=True).first()
-        self.assertEqual((call.plate, call.plate_code, call.plate_number, call.plate_city),
-                         ("R87728", "R", "87728", "Dubai"))
-        self.assertEqual((call.bot, call.url, call.request_bytes), ("ocr-t", "http://ocr.test/read", 4))
+        self.assertEqual((call.plate_code, call.plate_number, call.plate_city, call.confidence),
+                         ("R", "87728", "Dubai", 0.9))
+        read = IntakeImage.objects.filter(stage="read").first()
+        self.assertEqual((read.plate, read.plate_city, read.confidence), ("R87728", "Dubai", 0.9))
+        self.assertEqual((call.bot, call.url), ("ocr-t", "http://ocr.test/read"))
         self.assertTrue(call.raw_response["image"].endswith("[cut: 5000 characters]"))   # long text is cut
         self.assertEqual(len({c.image_id for c in OcrCall.objects.filter(ok=True)}), 3)  # one per image
 
@@ -371,7 +373,7 @@ class OcrStageTests(TestCase):
 
     def test_supervisor_routes_a_folder_nobody_finished(self):
         from core.housekeeping import route_forgotten_folders
-        IntakeImage.objects.update(stage="read", plate="AB12", confidence=0.97, read_by="ocr-1")
+        IntakeImage.objects.update(stage="read", plate_number="AB12", confidence=0.97, read_by="ocr-1")
         self.assertEqual(route_forgotten_folders(), 1)
         self.assertEqual(IntakeFolder.objects.get().stage, "needs_trip")
         self.assertEqual(route_forgotten_folders(), 0)   # exactly once
@@ -450,7 +452,7 @@ class DockerModeTests(APITestCase):
     def test_housekeeper_in_development_never_removes_switched_off_bots(self):
         self.alive("ocr-off", ago=3600)                           # simply switched off for an hour
         folder = make_folder(images=1)
-        IntakeImage.objects.update(stage="read", plate="AB12", confidence=0.95)
+        IntakeImage.objects.update(stage="read", plate_number="AB12", confidence=0.95)
         with override_settings(BOTS_MANAGED_BY="supervisor"):
             out = StringIO()
             call_command("housekeeper", "--once", stdout=out)

@@ -50,8 +50,8 @@ class FolderDetailSerializer(FolderListSerializer):
     def _intake(self, folder) -> dict:
         """The folder's .json file as the reader stored it (on its IntakeFolder, matched by path)."""
         if getattr(folder, "_intake_json", None) is None:
-            folder._intake_json = (IntakeFolder.objects.filter(path=folder.path)
-                                   .values("camera_json_file", "camera_json").first()) or {}
+            # IntakeFolder no longer stores the .json file (migration 0015): nothing to show
+            folder._intake_json = {}
         return folder._intake_json
 
     def get_camera_json_file(self, folder) -> str:

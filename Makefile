@@ -98,6 +98,7 @@ logs-%:  ## Follow one service's log, e.g. make logs-supervisor
 ##@ Run (Docker: one bot = one container)
 docker-up:  ## Build and start everything in containers (1 bot per stage). PREFECT=1 also starts Prefect
 	@test -f $(ROOT)/envs/.env.docker || { echo "Missing envs/.env.docker: cp envs/.env.docker.example envs/.env.docker and set the password."; exit 2; }
+	@mkdir -p $(ROOT)/logs   # made by you, so the containers (not root) can write the log files
 	$(COMPOSE) up -d --build
 	@echo
 	@echo "Web app: http://127.0.0.1:8080   API: http://127.0.0.1:8000/api/   Swagger: http://127.0.0.1:8000/api/docs/"
