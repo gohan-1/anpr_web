@@ -8,7 +8,7 @@ paths:
   output_dir: ./output       # Review page: approved/corrected folders are copied here
 
 api:                         # the plate-reading (OCR) API the OCR bots call
-  url: "http://10.10.102.55:8443/ParkonicJLT/anpr/engine/process_new"
+  url: "https://anpr.parkonic.cloud:8443/ParkonicJLT/anpr/engine/process_multi"
   api_key: ""                # or set env var ANPR_API_KEY
   timeout_seconds: 30
   retries: 3
@@ -65,6 +65,8 @@ pipeline:
 stages:                         # (Pipeline page) = can also be changed live there
   reader:
     scan_every_seconds: 30      # (Pipeline page) scan mode: how often each reader bot scans its share
+    pause_if_next_line_over: 50000   # (Pipeline page) readers take no new folder while more images than this wait in the first line
+
   preprocess:
     batch_size: 20              # (Pipeline page) items a bot takes at once
     parallel: 8                 # (Pipeline page) items of a batch handled at the same time
@@ -74,7 +76,11 @@ stages:                         # (Pipeline page) = can also be changed live the
     placeholder_seconds: 0.05   # pretend work per item until the real service exists
     # enabled: true             # (Pipeline page switch) false = images skip preprocessing, straight to OCR
   ocr:
-    trip_if_confidence_at_least: 0.85   # (Pipeline page) best plate this sure -> trip; less sure -> LLM; no plate -> manual
+    # All three limits are compared with the PLATE confidence (the API's plate_conf), not its general confidance.
+    trip_if_confidence_at_least: 0.95    # (Pipeline page) best plate this sure -> trip
+    llm_if_confidence_at_least: 0.64     # (Pipeline page) this sure, but below the trip limit -> LLM
+    manual_if_confidence_at_least: 0.40  # (Pipeline page) this sure, but below the LLM limit -> manual review;
+                                         # lower, or no plate at all -> discard
     batch_size: 20
     parallel: 8
     max_attempts: 3

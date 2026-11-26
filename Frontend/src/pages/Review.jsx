@@ -14,7 +14,6 @@ export default function Review() {
   const { id } = useParams();
   const mode = id ? "single" : "queue";
   const queryClient = useQueryClient();
-  const [plate, setPlate] = useState("");
   const [flash, setFlash] = useState("");
   const [error, setError] = useState("");
 
@@ -24,8 +23,8 @@ export default function Review() {
     queryFn: () => api(mode === "queue" ? "/review/next/" : `/folders/${id}/`),
   });
 
-  // Clear the typed plate and any error when a different folder appears.
-  useEffect(() => { setPlate(""); setError(""); }, [folder?.id]);
+  // Clear any error when a different folder appears.
+  useEffect(() => { setError(""); }, [folder?.id]);
 
   const review = useMutation({
     mutationFn: ({ action, plate: value = "" }) =>
@@ -42,17 +41,6 @@ export default function Review() {
     },
     onError: (err) => { setError(err.message); setFlash(""); },
   });
-
-  // Keyboard shortcuts for fast reviewing: A = approve, N = no readable plate.
-  useEffect(() => {
-    function onKey(e) {
-      if (!folder || review.isPending || e.target.closest("input, textarea, select")) return;
-      if (e.key === "a" && folder.final_plate) review.mutate({ action: "approve" });
-      if (e.key === "n") review.mutate({ action: "reject" });
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [folder, review]);
 
   if (isLoading) return <p className="muted">Loading…</p>;
   if (loadError) return <p className="error">{loadError.message}</p>;
@@ -103,28 +91,6 @@ export default function Review() {
 
       {error && <p className="error" role="alert">{error}</p>}
 
-      <div className="actions">
-        <div className="actions__main">
-          {folder.final_plate && (
-            <button className="btn btn--primary" disabled={busy} onClick={() => review.mutate({ action: "approve" })}>
-              Approve {folder.final_plate}
-            </button>
-          )}
-          <button className="btn" disabled={busy} onClick={() => review.mutate({ action: "reject" })}>
-            No readable plate
-          </button>
-        </div>
-        <form className="correct" onSubmit={(e) => { e.preventDefault(); review.mutate({ action: "correct", plate }); }}>
-          <label htmlFor="plate-input">Correct plate</label>
-          <div className="correct__row">
-            <input id="plate-input" value={plate} onChange={(e) => setPlate(e.target.value)}
-              autoComplete="off" spellCheck="false" placeholder="MH12AB1234" />
-            <button className="btn" disabled={busy || !plate.trim()}>Save plate</button>
-          </div>
-        </form>
-      </div>
-      <p className="muted small shortcuts">Shortcuts: <kbd>A</kbd> approve, <kbd>N</kbd> no readable plate.</p>
-
       {candidates.length > 1 && (
         <section className="block">
           <h2>Plates read in this folder</h2>
@@ -154,12 +120,17 @@ export default function Review() {
   );
 }
 
+// The API sends two confidences for a plate. Only "plate_conf" is used (and shown): it is the
+// one the pipeline decides on. "confidance" stays visible under "Whole file" / "Whole response".
+const HIDDEN = new Set(["confidance"]);
+
 // The .json file the camera system put in the folder: its own reading of the plate.
 // Shown as-is: the plate fields first, then every other simple value, then the whole file.
 function CameraJson({ file, data }) {
   if (!file) return null;
   const root = data?.correction && typeof data.correction === "object" ? data.correction : data;
-  const simple = (obj) => Object.entries(obj ?? {}).filter(([, v]) => v === null || typeof v !== "object");
+  const simple = (obj) => Object.entries(obj ?? {})
+    .filter(([k, v]) => (v === null || typeof v !== "object") && !HIDDEN.has(k));
   const anpr = root?.anpr && typeof root.anpr === "object" ? root.anpr : null;
   const show = (v) => (v === null || v === "" ? "–" : String(v));
   const label = (k) => k.replace(/_/g, " ");
@@ -199,7 +170,7 @@ function ApiResponse({ data }) {
   if (!data || typeof data !== "object" || Object.keys(data).length === 0) return null;
   const isBox = (k) => /^[xy][1-4]$/.test(k);
   const simple = (obj) => Object.entries(obj ?? {})
-    .filter(([k, v]) => v !== null && v !== "" && typeof v !== "object" && !isBox(k));
+    .filter(([k, v]) => v !== null && v !== "" && typeof v !== "object" && !isBox(k) && !HIDDEN.has(k));
   const label = (k) => k.replace(/_/g, " ");
   const plates = Array.isArray(data.plate_) ? data.plate_ : [];
   return (
@@ -245,7 +216,7 @@ function ImageCard({ img, best, minQuality }) {
         {!muted && (
           <dl className="stats">
             <div className="stats__plate"><dt>Plate read</dt><dd>{img.plate || "None"}</dd></div>
-            <div><dt>Confidence</dt><dd>{pct(img.confidence)}</dd></div>
+            <div><dt>Plate confidence</dt><dd>{pct(img.confidence)}</dd></div>
             <div><dt>Quality</dt><dd className={img.quality != null && img.quality < minQuality ? "low" : ""}>{pct(img.quality)}</dd></div>
             <div><dt>Score</dt><dd>{img.final_score?.toFixed(3) ?? "–"}</dd></div>
           </dl>

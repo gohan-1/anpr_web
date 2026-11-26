@@ -161,6 +161,69 @@ PIPELINE = extend_schema(
         "use_prefect": False, "ocr_api_mock": True, "max_bots_per_stage": 50, "bots_managed_by": "supervisor"},
         response=True)])
 
+PIPELINE_HISTORY = extend_schema(
+    tags=["Pipeline"], summary="Finished and failed items per stage, minute by minute (Live flow page)",
+    parameters=[OpenApiParameter("minutes", int, default=30, description="how far back, 5 to 240")],
+    responses={200: OpenApiTypes.OBJECT, 400: ERROR},
+    examples=[_ex("Last 3 minutes", {
+        "minutes": ["2026-11-25T10:01:00Z", "2026-11-25T10:02:00Z", "2026-11-25T10:03:00Z"],
+        "stages": {"ocr": {"done": [120, 0, 96], "failed": [0, 0, 2]}}}, response=True, status=200)])
+
+PIPELINE_LIVE = extend_schema(
+    tags=["Pipeline"], summary="Right now, in depth: oldest waits, what each bot holds, OCR calls, newest folders",
+    responses=OpenApiTypes.OBJECT,
+    examples=[_ex("Live", {
+        "now": "2026-11-25T10:03:20Z",
+        "stages": {"ocr": {"oldest_waiting_seconds": 95}},
+        "holding": {"ocr-1": {"stage": "ocr", "count": 20, "oldest_seconds": 4, "items": ["cam_1.jpg", "cam_2.jpg"]}},
+        "ocr": {"sample": 200, "avg_ms": 410, "slowest_ms": 2300, "retried": 3, "no_plate": 12, "avg_confidence": 0.94},
+        "routed_last_minute": {"trip": 14, "llm": 3, "manual": 1, "discard": 2},
+        "recent": [{"id": 7, "name": "ocr_4393072", "plate": "R87728", "city": "Dubai", "confidence": 1.0,
+                    "stage": "needs_trip", "reason": "R87728 read with confidence 1.00", "images": 4,
+                    "read_at": "2026-11-25T10:03:18Z", "seconds_to_read": 42}]}, response=True)])
+
+PIPELINE_ROUTES = extend_schema(
+    tags=["Pipeline"], summary="Which folders the OCR decision sent where: trip, LLM, manual review or discard",
+    description="One route per call, newest first, 50 a page. `counts` has all four routes; `limits` are the "
+                "plate-confidence limits the decision uses. A folder keeps its route when it moves on "
+                "(`stage` is where it is now).",
+    parameters=[OpenApiParameter("route", str, description="trip (default), llm, manual or discard"),
+                OpenApiParameter("q", str, description="Part of a folder name or plate number"),
+                OpenApiParameter("page", int, description="Page number, from 1")],
+    responses={200: OpenApiTypes.OBJECT, 400: ERROR},
+    examples=[_ex("Sent to the LLM", {
+        "route": "llm", "counts": {"trip": 812, "llm": 96, "manual": 31, "discard": 12}, "count": 96, "page": 1,
+        "pages": 2, "limits": {"trip": 0.95, "llm": 0.64, "manual": 0.4},
+        "results": [{"id": 7, "result_id": 5, "name": "ocr_4393072", "plate": "R87728", "city": "Dubai",
+                     "confidence": 0.82, "images": 4, "reason": "Best read R87728 has confidence 0.82, between 0.64 and 0.95",
+                     "stage": "needs_trip", "stage_label": "Waiting for trip", "read_at": "2026-11-25T10:03:18Z"}]},
+        response=True, status=200)])
+
+OCR_REPORT = extend_schema(
+    tags=["Pipeline"], summary="OCR API report: answer time, failures and their reasons, effect of load, tuning notes",
+    description="Worked out from every stored call to the OCR API in the last `minutes`. `load` groups the calls by "
+                "how many ran at the same moment: it shows from which load the API fails more or slows down.",
+    parameters=[OpenApiParameter("minutes", int, description="Period to look at, 10 to 10080 (default 180)")],
+    responses={200: OpenApiTypes.OBJECT, 400: ERROR},
+    examples=[_ex("Three hours", {
+        "now": "2026-11-26T10:15:00Z", "minutes": 180,
+        "summary": {"calls": 6818, "ok": 3351, "failed": 3467, "failure_rate": 0.5085, "no_answer": 5, "no_plate": 310,
+                    "p50_ms": 3080, "p95_ms": 5900, "max_ms": 35126, "failed_p50_ms": 6134, "active_minutes": 96,
+                    "ok_per_minute": 34.9, "images_waiting": 36214, "images_in_work": 62, "images_read": 3351,
+                    "images_failed": 0},
+        "series": {"bucket_minutes": 5, "points": [{"t": "2026-11-26T08:00:00Z", "ok": 480, "failed": 96,
+                                                    "failure_rate": 0.1667, "p50_ms": 1613, "p95_ms": 3900}]},
+        "latency": [{"label": "1–2 s", "ok": 900, "failed": 12}],
+        "errors": [{"reason": "HTTP 503: All servers failed", "count": 3462, "share": 0.9986}],
+        "load": [{"label": "1–2", "low": 1, "high": 2, "calls": 400, "failed": 110, "failure_rate": 0.275,
+                  "p50_ms": 2100, "good_per_minute": 31.0, "enough": True}],
+        "bots": [{"name": "ocr-1", "running": True, "rate_limit": 0.5, "calls": 1203, "failed": 610,
+                  "failure_rate": 0.5071, "p50_ms": 3200, "p95_ms": 6000, "good_per_minute": 6.2}],
+        "settings": {"bots_running": 4, "parallel": 8, "batch_size": 20, "max_attempts": 3, "timeout_seconds": 30,
+                     "retries": 3, "calls_at_once_possible": 32},
+        "advice": [{"level": "bad", "title": "51% of the calls fail", "text": "Main reason: HTTP 503: All servers failed."}]},
+        response=True, status=200)])
+
 SCALE = extend_schema(
     tags=["Pipeline"], summary="Give a stage exactly N bots (the + / − buttons)",
     description="More: new bots `<stage>-<n>` are added, switched on. Fewer: the newest are removed, each finishing "

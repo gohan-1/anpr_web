@@ -59,6 +59,8 @@ class KafkaReaderBot(BaseBot):
         consumer = kc.make_consumer(self.group, [self.topic])
         producer = kc.make_producer()
         subscribed = True
+        held = False
+
         try:
             while not self.should_stop():
                 if self.wait_while_paused():                      # Docker: Pause in the web app
@@ -69,9 +71,16 @@ class KafkaReaderBot(BaseBot):
                 if not subscribed:                                # Resume: join the group again
                     consumer.subscribe([self.topic])
                     subscribed = True
+                full = self.first_line_full()
+                if full:                                          # backpressure: Kafka sends nothing,
+                    consumer.pause(consumer.assignment())         # but this bot stays in the group
+                elif held:
+                    consumer.resume(consumer.assignment())        # room again: messages flow again
+                held = full
                 msg = consumer.poll(1.0)
                 if msg is None:
-                    self.set_task(f"Waiting for messages on {self.topic}")
+                    if not full:
+                        self.set_task(f"Waiting for messages on {self.topic}")
                     continue
                 if msg.error():                                   # e.g. Kafka briefly unreachable
                     log(self.bot_id, f"Kafka: {msg.error()}", "warning")

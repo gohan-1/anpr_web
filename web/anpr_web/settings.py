@@ -152,6 +152,13 @@ else:
     from django.core.exceptions import ImproperlyConfigured
     raise ImproperlyConfigured(f"DATABASE_URL is missing in envs/.env.{ANPR_ENV}")
 
+# The web app (runserver) answers every request in a NEW thread, and a kept connection is not
+# closed when that thread ends. With pages that refresh every 2 seconds they pile up until
+# PostgreSQL has none left ("remaining connection slots are reserved ..."). So the web app closes
+# its connection after each request; a bot is one long-lived process and keeps reusing its own.
+if "runserver" in sys.argv and "CONN_MAX_AGE" in DATABASES["default"]:
+    DATABASES["default"]["CONN_MAX_AGE"] = 0
+
 if DATABASES["default"]["ENGINE"].endswith("sqlite3"):
     # Tests: a real file instead of SQLite's in-memory default, so tests where several
     # bots (threads) use the database at once behave like the real thing.

@@ -282,7 +282,7 @@ class OcrStageTests(TestCase):
         self.assertTrue(all(i.duration_ms is not None and i.api_attempts == 1 for i in images))
         self.assertTrue(any(i.plate for i in images))
         folder = IntakeFolder.objects.get()
-        self.assertIn(folder.stage, ("needs_trip", "needs_llm", "manual"))
+        self.assertIn(folder.stage, ("needs_trip", "needs_llm", "manual", "discard"))
         self.assertIsNotNone(folder.read_at)
         result = Folder.objects.get()                              # shown on the Folders page
         self.assertEqual((result.name, result.processed_by, result.images.count()), ("car", "ocr-t", 3))
@@ -294,14 +294,36 @@ class OcrStageTests(TestCase):
             i.stage, i.plate_number, i.confidence = "read", plate, conf
         cfg = {"trip_if_confidence_at_least": 0.9}
         self.assertEqual(decide(imgs, cfg)[0], "needs_trip")
-        self.assertIn("2 image(s) agree", decide(imgs, cfg)[1])
         self.assertEqual(decide(imgs, {"trip_if_confidence_at_least": 0.99})[0], "needs_llm")
+        # only the best plate's confidence counts: 0.95+ trip, 0.64+ LLM, 0.40+ manual, lower discard
+        for best, to in [(0.95, "needs_trip"), (0.94, "needs_llm"), (0.64, "needs_llm"), (0.63, "manual"),
+                         (0.40, "manual"), (0.39, "discard")]:
+            imgs[0].confidence, imgs[1].confidence = best, min(best, 0.3)
+            self.assertEqual(decide(imgs, {})[0], to, best)
         for i in imgs:
             i.plate_number = ""
-        self.assertEqual(decide(imgs, cfg)[0], "manual")
+        self.assertEqual(decide(imgs, cfg)[:2], ("discard", "No plate found in 3 image(s)"))
         for i in imgs:
             i.stage = "failed"
         self.assertEqual(decide(imgs, cfg)[:2], ("manual", "No image could be read by the OCR API"))
+
+    def test_the_plate_confidence_is_the_one_used(self):
+        from pipeline.api_client import parse_response
+        two = {"plate_": [{"text": "111", "confidance": 99, "plate_conf": 50},
+                          {"text": "222", "confidance": 60, "plate_conf": 82}]}
+        self.assertEqual((parse_response(two)["plate_number"], parse_response(two)["confidence"]), ("222", 0.82))
+        general_only = {"plate_": [{"text": "333", "confidance": 94}]}       # the general confidence is never used
+        self.assertIsNone(parse_response(general_only)["confidence"])
+
+    def test_confidence_limits_must_stay_in_order(self):
+        with self.assertRaises(ValueError) as bad:
+            stage_queue.save_settings("ocr", {"llm_if_confidence_at_least": 0.99})      # above the trip limit
+        self.assertIn("llm_if_confidence_at_least", bad.exception.args[0])
+        with self.assertRaises(ValueError):
+            stage_queue.save_settings("ocr", {"manual_if_confidence_at_least": 0.7})    # above the LLM limit
+        now = stage_queue.save_settings("ocr", {"trip_if_confidence_at_least": 0.9, "llm_if_confidence_at_least": 0.5,
+                                                "manual_if_confidence_at_least": 0.2})
+        self.assertEqual([now[k] for k in stage_queue.CONFIDENCE_LIMITS], [0.9, 0.5, 0.2])
 
     def test_api_failure_is_retried_then_failed_and_the_folder_still_decided(self):
         stage_queue.save_settings("ocr", {"max_attempts": 2})      # as the Pipeline page does
@@ -322,7 +344,7 @@ class OcrStageTests(TestCase):
         class Answer:
             status_code, is_error, text = 200, False, ""
             def json(self):
-                return {"plate_": [{"text": "87728", "category": "R", "cityName": "Dubai", "confidance": 90}],
+                return {"plate_": [{"text": "87728", "category": "R", "cityName": "Dubai", "confidance": 99, "plate_conf": 90}],
                         "image": "x" * 5000}
 
         bot = ocr_bot()

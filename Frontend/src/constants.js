@@ -12,8 +12,8 @@ export const SCENARIOS = {
   S11: "Unreadable files",
 };
 
-export const ROUTES = { processed: "Processed", accepted: "Accepted", review: "Review", no_plate: "No plate", failed: "Failed" };
+export const ROUTES = { processed: "Processed", accepted: "Accepted", review: "Review", no_plate: "No plate", discarded: "Discarded", failed: "Failed" };
 
-export const ROUTE_COLORS = { processed: "#2E6F95", accepted: "#2E7D4F", review: "#D99A00", no_plate: "#6B7785", failed: "#B3392F" };
+export const ROUTE_COLORS = { processed: "#2E6F95", accepted: "#2E7D4F", review: "#D99A00", no_plate: "#6B7785", discarded: "#7A5BA8", failed: "#B3392F" };
 
 export const scenarioOrder = (code) => Number(code.slice(1)) || 99;

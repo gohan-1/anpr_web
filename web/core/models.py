@@ -9,6 +9,7 @@ class Route(models.TextChoices):
     ACCEPTED = "accepted", "Accepted"
     REVIEW = "review", "Review"
     NO_PLATE = "no_plate", "No plate"
+    DISCARDED = "discarded", "Discarded"     # no plate, or the best plate is below the manual limit
     FAILED = "failed", "Failed"
 
 
@@ -160,6 +161,7 @@ class IntakeFolder(models.Model):
     Its `stage` says where it is on the assembly line:
       reading       its images are still being preprocessed / read by OCR
       needs_llm     OCR read a plate, but below stages.ocr.trip_if_confidence_at_least: the LLM decides
+      discard       no plate found, or the best plate is below stages.ocr.manual_if_confidence_at_least
       llm_running   an LLM bot is working on it
       needs_trip    the plate is decided; a trip must be created
       trip_running  a trip bot is working on it
@@ -177,6 +179,7 @@ class IntakeFolder(models.Model):
         MANUAL = "manual", "Manual review"
         DONE = "done", "Done"
         FAILED = "failed", "Failed"
+        DISCARD = "discard", "Discarded"
 
     class Accuracy(models.TextChoices):
         LOW = "low", "Low accuracy"
@@ -195,6 +198,9 @@ class IntakeFolder(models.Model):
     last_error = models.TextField(blank=True)
     failed_in = models.CharField(max_length=12, blank=True)       # stage it failed in (for "Retry")
     route_reason = models.CharField(max_length=255, blank=True)   # why it went to trip / llm / manual
+    # where the OCR decision sent it: trip / llm / manual / discard. Kept when the folder moves on
+    # (an "llm" folder may be done by now), so "which folders went where" can still be listed.
+    ocr_route = models.CharField(max_length=8, blank=True, db_index=True)
     # OCR result of the folder: the highest-confidence plate any of its images gave
     plate_number = models.CharField(max_length=32, blank=True, db_index=True)
     plate_code = models.CharField(max_length=32, blank=True, db_index=True)

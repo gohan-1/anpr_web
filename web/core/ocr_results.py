@@ -22,12 +22,24 @@ from .models import Folder, Image, IntakeFolder, Route
 
 logger = logging.getLogger(__name__)
 
+# The decision looks only at the PLATE confidence (the API's "plate_conf"), never its general "confidance".
+TRIP_AT = 0.95     # at or above -> create the trip
+LLM_AT = 0.64      # at or above (but below TRIP_AT) -> LLM
+MANUAL_AT = 0.40   # at or above (but below LLM_AT) -> manual review; below, or no plate -> discard
+
+
+def _thresholds(cfg: dict) -> tuple[float, float, float]:
+    """The three cut-off points; cfg can override each default."""
+    return (cfg.get("trip_if_confidence_at_least", TRIP_AT),
+            cfg.get("llm_if_confidence_at_least", LLM_AT),
+            cfg.get("manual_if_confidence_at_least", MANUAL_AT))
+
 
 def decide(images, cfg: dict, name: str = "") -> tuple[str, str, object]:
     """(next line, reason, best image or None) for a folder's finished images.
     `name` (the folder's name) is only used in the log lines."""
     to, reason, best = _decide(images, cfg)
-    sure = cfg.get("trip_if_confidence_at_least", 0.85)
+    trip_at, llm_at, manual_at = _thresholds(cfg)
     for i in images:                       # every value the decision was made from
         logger.info("decide folder=%s image=%s stage=%s code=%s number=%s city=%s confidence=%s api_tries=%s error=%s",
                     name or "-", getattr(i, "file_name", "-"), i.stage, getattr(i, "plate_code", "") or "-",
@@ -36,10 +48,11 @@ def decide(images, cfg: dict, name: str = "") -> tuple[str, str, object]:
     read = [i for i in images if i.stage == "read"]
     with_plate = [i for i in read if i.plate]
     logger.info("decide folder=%s images=%d read=%d with_plate=%d best=%s best_confidence=%s agree=%d "
-                "trip_if_confidence_at_least=%s -> %s (%s)",
+                "trip_at=%s llm_at=%s manual_at=%s -> %s (%s)",
                 name or "-", len(images), len(read), len(with_plate), best.plate if best else "-",
                 best.confidence if best else None,
-                sum(1 for i in with_plate if best and i.plate == best.plate), sure, to, reason)
+                sum(1 for i in with_plate if best and i.plate == best.plate),
+                trip_at, llm_at, manual_at, to, reason)
     return to, reason, best
 
 
@@ -50,13 +63,17 @@ def _decide(images, cfg: dict) -> tuple[str, str, object]:
         return "manual", "No image could be read by the OCR API", None
     with_plate = [i for i in read if i.plate]
     if not with_plate:
-        return "manual", f"No plate found in {len(read)} image(s)", None
+        return "discard", f"No plate found in {len(read)} image(s)", None
     best = max(with_plate, key=lambda i: i.confidence or 0)
-    sure = cfg.get("trip_if_confidence_at_least", 0.85)
-    agree = sum(1 for i in with_plate if i.plate == best.plate)
-    if (best.confidence or 0) >= sure:
-        return "needs_trip", f"{best.plate} read with confidence {best.confidence:.2f} ({agree} image(s) agree)", best
-    return "needs_llm", f"Best read {best.plate} has confidence {best.confidence or 0:.2f}, below {sure}", best
+    conf = best.confidence or 0
+    trip_at, llm_at, manual_at = _thresholds(cfg)
+    if conf >= trip_at:
+        return "needs_trip", f"{best.plate} read with plate confidence {conf:.2f} (at least {trip_at})", best
+    if conf >= llm_at:
+        return "needs_llm", f"Best read {best.plate} has plate confidence {conf:.2f}, between {llm_at} and {trip_at}", best
+    if conf >= manual_at:
+        return "manual", f"Best read {best.plate} has plate confidence {conf:.2f}, between {manual_at} and {llm_at}", best
+    return "discard", f"Best read {best.plate} has plate confidence {conf:.2f}, below {manual_at}", best
 
 
 @traced
@@ -71,13 +88,14 @@ def finish_folder(folder: IntakeFolder, cfg: dict) -> bool:
         IntakeFolder.objects.filter(pk=folder.pk).update(
             plate_number=best.plate_number if best else "", plate_code=best.plate_code if best else "",
             plate_city=best.plate_city if best else "",
-            confidence=best.confidence if best else None, read_at=timezone.now())
-        save_result(folder, images, reason)
+            confidence=best.confidence if best else None, read_at=timezone.now(),
+            ocr_route=stage_queue.OCR_ROUTES.get(to, ""))
+        save_result(folder, images, reason, discarded=to == "discard")
     return True
 
 
 @traced
-def save_result(folder: IntakeFolder, images, reason: str) -> Folder:
+def save_result(folder: IntakeFolder, images, reason: str, discarded: bool = False) -> Folder:
     """Writes (or rewrites, when a folder is processed again) its row on the Folders page."""
     Folder.objects.filter(path=folder.path).delete()          # its images go with it
     readers = Counter(i.read_by for i in images if i.read_by)
@@ -92,7 +110,7 @@ def save_result(folder: IntakeFolder, images, reason: str) -> Folder:
         for i in images])
     best = result.images.exclude(plate_number="").order_by("-confidence").first()
     answered = any(i.stage == "read" for i in images)
-    result.route = Route.PROCESSED if answered else Route.FAILED
+    result.route = Route.DISCARDED if discarded else Route.PROCESSED if answered else Route.FAILED
     if best:
         result.final_plate, result.final_score, result.best_image = best.plate[:20], best.confidence, best
     result.save()

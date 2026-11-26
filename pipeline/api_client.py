@@ -38,12 +38,20 @@ def _confidence(value) -> float | None:
     return value / 100 if value > 1 else value
 
 
+def _plate_confidence(plate: dict) -> float | None:
+    """The plate's own confidence ("plate_conf"), 0..1. Never the API's general "confidance"."""
+    return _confidence(plate.get("plate_conf"))
+
+
 @traced
 def parse_response(data: dict) -> dict:
     """Turn the API's JSON into {"plate_number", "plate_code", "plate_city", "confidence" 0..1}.
     Edit this if the API changes.
 
-    The real API:  {"plate_": [{"text": "87728", "category": "R", "cityName": "Dubai", "confidance": 100, ...}]}
+    The real API:  {"plate_": [{"text": "87728", "category": "R", "cityName": "Dubai", "plate_conf": 82,
+                                "confidance": 94, ...}]}
+    The confidence used everywhere is "plate_conf" (how sure the API is of the plate itself).
+    The API's general "confidance" is never used: a plate without plate_conf has no confidence.
     The mock:      {"results": [{"plate": "MH12AB1234", "score": 0.93}]}
     Several plates in one image: the one the API is most sure of. None: every value empty.
     """
@@ -51,11 +59,11 @@ def parse_response(data: dict) -> dict:
         return dict(NO_PLATE)
     plates = [p for p in data.get("plate_") or [] if isinstance(p, dict) and p.get("text")]
     if plates:
-        best = max(plates, key=lambda p: _confidence(p.get("confidance")) or 0)
+        best = max(plates, key=lambda p: _plate_confidence(p) or 0)
         return {"plate_number": str(best.get("text") or "").strip(),
                 "plate_code": str(best.get("category") or "").strip(),
                 "plate_city": str(best.get("cityName") or "").strip(),
-                "confidence": _confidence(best.get("confidance"))}
+                "confidence": _plate_confidence(best)}
     results = [r for r in data.get("results") or [] if isinstance(r, dict) and r.get("plate")]
     if results:
         best = max(results, key=lambda r: r.get("score") or 0)

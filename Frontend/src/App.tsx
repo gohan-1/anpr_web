@@ -7,6 +7,9 @@ import Review from "./pages/Review.jsx";
 import Bots from "./pages/Bots.jsx";
 import Pipeline from "./pages/Pipeline.jsx";
 import Logs from "./pages/Logs.jsx";
+import Flow from "./pages/Flow.jsx";
+import RoutesPage from "./pages/Routes.jsx";
+import OcrReport from "./pages/OcrReport.jsx";
 import EnvBadge, { ReadOnlyBanner } from "./components/EnvBadge.jsx";
 import Icon from "./components/Icon.jsx";
 
@@ -18,6 +21,9 @@ export default function App() {
       <Route element={<RequireAuth><Layout /></RequireAuth>}>
         <Route index element={<Dashboard />} />
         <Route path="pipeline" element={<Pipeline />} />
+        <Route path="flow" element={<Flow />} />
+        <Route path="routes" element={<RoutesPage />} />
+        <Route path="ocr-report" element={<OcrReport />} />
         <Route path="folders" element={<Folders />} />
         <Route path="folders/:id" element={<Review />} />
         <Route path="review" element={<Review />} />
@@ -31,6 +37,9 @@ export default function App() {
 const NAV = [
   { to: "/", label: "Overview", icon: "home", end: true },
   { to: "/pipeline", label: "Pipeline", icon: "flow" },
+  { to: "/flow", label: "Live flow", icon: "pulse" },
+  { to: "/routes", label: "Where folders went", icon: "split" },
+  { to: "/ocr-report", label: "OCR report", icon: "chart" },
   { to: "/folders", label: "Folders", icon: "folder" },
   { to: "/bots", label: "Bots", icon: "bot" },
   { to: "/logs", label: "Logs", icon: "log" },

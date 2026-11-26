@@ -147,6 +147,30 @@ class BaseBot:
         while time.monotonic() < end and not self.stopping:
             time.sleep(0.2)
 
+    def first_line_full(self) -> bool:
+        """Readers: True while too many images wait in the first line (backpressure)."""
+        was_full = getattr(self, "_line_full", False)
+        now = time.monotonic()
+        if now < getattr(self, "_line_checked", -5) + 5:     # ask the database only every 5 seconds
+            return was_full
+        self._line_checked = now
+
+        limit = stage_queue.settings_of("reader").get("pause_if_next_line_over")
+        if limit is None:                                    # no limit set = never pause
+            self._line_full = False
+        else:
+            resume_at = int(limit * 0.8)                     # start again only when well under the limit
+            waiting = stage_queue.first_line_length(limit)
+            self._line_full = waiting > (resume_at if was_full else limit)
+
+        if self._line_full and not was_full:
+            log(self.bot_id, f"Waiting: more than {limit} images wait in the first line")
+        if was_full and not self._line_full:
+            log(self.bot_id, "The first line has room again: reading continues")
+        if self._line_full:
+            self.set_task(f"Waiting: the first line is full (limit {limit} images)")
+        return self._line_full
+
 
 class StageBot(BaseBot):
     """A bot for preprocess, ocr, llm or trip."""
@@ -307,6 +331,7 @@ class StageBot(BaseBot):
         from core.ocr_results import finish_folder
         for folder in stage_queue.folders_ready(folder_ids):
             finish_folder(folder, self.scfg)
+            
 
 
 class ReaderBot(BaseBot):
@@ -340,6 +365,9 @@ class ReaderBot(BaseBot):
                 if self.wait_while_paused():
                     continue
                 self.follow_assigned_shard()
+                if self.first_line_full():       # backpressure: take no new folders
+                    self.nap(5)
+                    continue
                 self.set_task(f"Scanning, shard {self.shard}")
                 registered = errors = 0
                 for source in self.sources:

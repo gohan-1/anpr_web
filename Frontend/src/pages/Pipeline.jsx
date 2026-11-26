@@ -14,7 +14,7 @@ const HISTORY = 60;           // samples kept per stage for the trend line (2 mi
 const FOLDER_STAGES = [
   ["reading", "Being read"], ["needs_llm", "Waiting for LLM"], ["llm_running", "LLM working"],
   ["needs_trip", "Waiting for trip"], ["trip_running", "Trip being made"], ["manual", "Manual review"],
-  ["done", "Done"], ["failed", "Failed"],
+  ["discard", "Discarded"], ["done", "Done"], ["failed", "Failed"],
 ];
 
 const SETTING_LABELS = {
@@ -24,7 +24,9 @@ const SETTING_LABELS = {
   stuck_after_minutes: ["Return stuck items after (min)", "Items held this long by a silent bot go back to the line"],
   pause_if_next_line_over: ["Pause when next line is over", "Backpressure: wait while the next stage has this many waiting"],
   scan_every_seconds: ["Scan every (seconds)", "How often each reader bot looks for new folders"],
-  trip_if_confidence_at_least: ["Straight to trip at confidence", "Best plate at least this sure goes to trip; less sure to the LLM; no plate to manual review"],
+  trip_if_confidence_at_least: ["Straight to trip at plate confidence", "Based on plate_conf: best plate at least this sure goes to trip"],
+  llm_if_confidence_at_least: ["To the LLM at plate confidence", "Best plate at least this sure (but below the trip limit) goes to the LLM"],
+  manual_if_confidence_at_least: ["To manual review at plate confidence", "Best plate at least this sure (but below the LLM limit) goes to manual review; lower, or no plate, is discarded"],
 };
 
 export default function Pipeline() {

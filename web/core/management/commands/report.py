@@ -133,10 +133,11 @@ class Command(BaseCommand):
         timed = [i for i in images if i["seconds"] is not None]
 
         # Summary numbers
-        routes = {"needs_trip": 0, "needs_llm": 0, "manual": 0}
+        routes = {"needs_trip": 0, "needs_llm": 0, "manual": 0, "discard": 0}
         for f in folders:
             key = ("needs_trip" if f["stage"] in ("needs_trip", "trip_running", "done") else
-                   "needs_llm" if f["stage"] in ("needs_llm", "llm_running") else "manual")
+                   "needs_llm" if f["stage"] in ("needs_llm", "llm_running") else
+                   "discard" if f["stage"] == "discard" else "manual")
             routes[key] += 1
         done = [f for f in folders if f["stage"] == "done"]
         span = busy_seconds([(f["found"], f["read"]) for f in folders])
@@ -145,7 +146,8 @@ class Command(BaseCommand):
 
         summary = [
             ["Folders read by OCR", f"{len(folders)}  ({routes['needs_trip']} to trip, {routes['needs_llm']} to LLM, "
-                                    f"{routes['manual']} to manual review; {len(done)} trips done)"],
+                                    f"{routes['manual']} to manual review, {routes['discard']} discarded; "
+                                    f"{len(done)} trips done)"],
             ["Images read", f"{sum(1 for i in images if i['stage'] == 'read')}  ({len(timed)} with timing)"],
             ["Images failed for good", f"{sum(1 for i in images if i['stage'] == 'failed')}"],
             ["Images that needed an OCR retry", f"{sum(1 for i in timed if i['attempts'] > 1)}"],

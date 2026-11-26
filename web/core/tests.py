@@ -205,6 +205,94 @@ def registered(name, stage="done", image_stage="read"):
     return f
 
 
+class PipelineHistoryTests(APITestCase):
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        self.client.force_authenticate(get_user_model().objects.create_user("flow", password="x"))
+
+    def test_history_fills_quiet_minutes_with_zero(self):
+        from core import stage_queue
+        stage_queue.record("ocr", 7, 2)
+        data = self.client.get("/api/pipeline/history/?minutes=10").json()
+        self.assertEqual(len(data["minutes"]), 10)
+        self.assertEqual(data["stages"]["ocr"]["done"], [0] * 9 + [7])
+        self.assertEqual(data["stages"]["ocr"]["failed"], [0] * 9 + [2])
+        self.assertEqual(data["stages"]["reader"]["done"], [0] * 10)
+
+    def test_live_shows_what_bots_hold_and_the_newest_folders(self):
+        from django.utils import timezone
+        from core.models import IntakeFolder, IntakeImage
+        now = timezone.now()
+        folder = IntakeFolder.objects.create(path="/d/car_1", name="car_1", source="data", accuracy="high", priority=1,
+                                             stage="needs_trip", ocr_route="trip", plate_code="R", plate_number="87728",
+                                             confidence=0.97, read_at=now, image_count=3)
+        common = dict(folder=folder, path="/d/car_1/x.jpg", size_bytes=1, sha256="a", modified_at=now)
+        IntakeImage.objects.create(file_name="a.jpg", stage="ocr_running", taken_by="ocr-1", taken_at=now, **common)
+        IntakeImage.objects.create(file_name="b.jpg", stage="cleaned", **common)
+        IntakeImage.objects.create(file_name="c.jpg", stage="read", plate_number="87728", confidence=0.97,
+                                   duration_ms=400, api_attempts=2, **common)
+        data = self.client.get("/api/pipeline/live/").json()
+        self.assertEqual(data["holding"]["ocr-1"]["items"], ["a.jpg"])
+        self.assertIsNotNone(data["stages"]["ocr"]["oldest_waiting_seconds"])
+        self.assertIsNone(data["stages"]["llm"]["oldest_waiting_seconds"])
+        self.assertEqual(data["ocr"], {"sample": 1, "avg_ms": 400, "slowest_ms": 400, "retried": 1, "no_plate": 0,
+                                       "avg_confidence": 0.97})
+        self.assertEqual(data["routed_last_minute"], {"trip": 1, "llm": 0, "manual": 0, "discard": 0})
+        self.assertEqual(data["recent"][0]["plate"], "R87728")
+
+    def test_routes_lists_each_way_apart_and_keeps_a_folder_after_it_moves_on(self):
+        from django.utils import timezone
+        from core.models import IntakeFolder
+        now = timezone.now()
+        for n, (route, stage) in enumerate([("trip", "done"), ("llm", "done"), ("llm", "needs_llm"), ("discard", "discard")]):
+            IntakeFolder.objects.create(path=f"/d/r{n}", name=f"car_{n}", source="data", accuracy="high", priority=1,
+                                        stage=stage, ocr_route=route, plate_number=f"87{n}", confidence=0.7,
+                                        read_at=now, image_count=2)
+        data = self.client.get("/api/pipeline/routes/?route=llm").json()
+        self.assertEqual(data["counts"], {"trip": 1, "llm": 2, "manual": 0, "discard": 1})
+        self.assertEqual({f["name"]: f["stage"] for f in data["results"]}, {"car_1": "done", "car_2": "needs_llm"})
+        self.assertEqual(data["limits"], {"trip": 0.95, "llm": 0.64, "manual": 0.4})
+        self.assertEqual(self.client.get("/api/pipeline/routes/?route=llm&q=872").json()["count"], 1)
+        self.assertEqual(self.client.get("/api/pipeline/routes/").json()["route"], "trip")
+        self.assertEqual(self.client.get("/api/pipeline/routes/?route=x").status_code, 400)
+
+    def test_ocr_report_counts_failures_latency_and_load(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from core.models import IntakeFolder, IntakeImage, OcrCall
+        now = timezone.now()
+        folder = IntakeFolder.objects.create(path="/d/rep", name="rep", source="data", accuracy="high", priority=1)
+        image = IntakeImage.objects.create(folder=folder, file_name="a.jpg", path="/d/rep/a.jpg", size_bytes=1,
+                                           sha256="r", modified_at=now, stage="cleaned")
+        base = now.replace(second=0, microsecond=0) - timedelta(minutes=3)      # a whole minute, so the test is exact
+        def call(at, ms, ok, status=200, **more):
+            OcrCall.objects.create(image=image, bot="ocr-1", called_at=at, duration_ms=ms, ok=ok, status_code=status, **more)
+        for n in range(40):                                   # a quiet minute: 40 s of calls = under 1 at once, all good
+            call(base - timedelta(minutes=10) + timedelta(seconds=n), 1000, True, plate_number="87728")
+        for n in range(40):                                   # a busy minute: 160 s of calls = 2 at once, half fail
+            call(base + timedelta(seconds=n), 4000, n % 2 == 0, 200 if n % 2 == 0 else 503,
+                 error="" if n % 2 == 0 else "HTTP 503", raw_response={"message": "All servers failed"})
+        call(base + timedelta(seconds=50), None, False, None, error="ConnectTimeout: timed out")
+        data = self.client.get("/api/ocr/report/?minutes=60").json()
+        s = data["summary"]
+        self.assertEqual((s["calls"], s["ok"], s["failed"], s["no_answer"]), (81, 60, 21, 1))
+        self.assertEqual((s["p50_ms"], s["failed_p50_ms"], s["images_waiting"]), (1000, 4000, 1))
+        self.assertEqual(data["errors"][0], {"reason": "HTTP 503: All servers failed", "count": 20, "share": 0.9524})
+        self.assertEqual(data["errors"][1]["reason"], "ConnectTimeout")
+        light, heavy = data["load"][0], data["load"][-1]
+        self.assertEqual((light["label"], light["failure_rate"], light["good_per_minute"]), ("under 1", 0.0, 40.0))
+        self.assertEqual((heavy["label"], heavy["failed"], heavy["p50_ms"], heavy["good_per_minute"]), ("1–2", 21, 4000, 20.0))
+        self.assertEqual(sum(p["ok"] + p["failed"] for p in data["series"]["points"]), 81)
+        self.assertEqual(sum(b["ok"] + b["failed"] for b in data["latency"]), 80)        # the timeout has no duration
+        self.assertEqual(data["bots"][0]["name"], "ocr-1")
+        self.assertIn("More calls at once means more failures", [a["title"] for a in data["advice"]])
+        self.assertEqual(self.client.get("/api/ocr/report/?minutes=x").status_code, 400)
+
+    def test_history_checks_minutes(self):
+        self.assertEqual(self.client.get("/api/pipeline/history/?minutes=abc").status_code, 400)
+        self.assertEqual(len(self.client.get("/api/pipeline/history/?minutes=1").json()["minutes"]), 5)
+
+
 class ResetResultsTests(TestCase):
     def setUp(self):
         self.user = _get_user_model().objects.create_user("keep-me", password="x")

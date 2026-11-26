@@ -24,7 +24,7 @@ from django.db import IntegrityError, connection, transaction
 from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
 
-from pipeline.stages import IMAGE_FINISHED, STAGES
+from pipeline.stages import BOT_STAGES, IMAGE_FINISHED, STAGES
 from pipeline.tracing import traced
 
 from .models import Bot, IntakeFolder, IntakeImage, StageMinute, StageSettings
@@ -40,7 +40,9 @@ EDITABLE_SETTINGS = {
     "stuck_after_minutes": (1, 24 * 60),
     "pause_if_next_line_over": (0, 10_000_000),
     "scan_every_seconds": (5, 24 * 3600),
-    "trip_if_confidence_at_least": (0.0, 1.0),     # a decimal: the only setting that isn't a whole number
+    "trip_if_confidence_at_least": (0.0, 1.0),     # decimals: the only settings that aren't whole numbers
+    "llm_if_confidence_at_least": (0.0, 1.0),
+    "manual_if_confidence_at_least": (0.0, 1.0),
 }
 
 
@@ -57,6 +59,28 @@ def settings_of(stage: str) -> dict:
     saved = StageSettings.objects.filter(stage=stage).values_list("values", flat=True).first()
     values.update(saved or {})
     return values
+
+
+CONFIDENCE_LIMITS = ("trip_if_confidence_at_least", "llm_if_confidence_at_least", "manual_if_confidence_at_least")
+
+
+def _limits_out_of_order(stage: str, changes: dict) -> dict:
+    """The OCR confidence limits must go down: trip >= LLM >= manual. Returns {setting: problem}
+    for a change that would break that order (checked against the values as they would be saved)."""
+    if not any(key in changes for key in CONFIDENCE_LIMITS):
+        return {}
+    from pipeline.config import load_config
+    defaults = load_config().get("stages", {}).get(stage, {})
+    after = {**settings_of(stage), **{k: defaults.get(k) if v is None else v for k, v in changes.items()}}
+    trip, llm, manual = (after.get(key) for key in CONFIDENCE_LIMITS)
+    problems = {}
+    if trip is not None and llm is not None and llm > trip:
+        key = "llm_if_confidence_at_least" if "llm_if_confidence_at_least" in changes else "trip_if_confidence_at_least"
+        problems[key] = f"The LLM limit ({llm}) can't be above the trip limit ({trip})."
+    if llm is not None and manual is not None and manual > llm:
+        key = "manual_if_confidence_at_least" if "manual_if_confidence_at_least" in changes else "llm_if_confidence_at_least"
+        problems[key] = f"The manual limit ({manual}) can't be above the LLM limit ({llm})."
+    return problems
 
 
 def save_settings(stage: str, changes: dict, user: str = "") -> dict:
@@ -78,6 +102,8 @@ def save_settings(stage: str, changes: dict, user: str = "") -> dict:
         low, high = EDITABLE_SETTINGS[key]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
             errors[key] = f"Use a number from {low} to {high}."
+    if not errors:
+        errors = _limits_out_of_order(stage, changes)
     if errors:
         raise ValueError(errors)
     if changes:
@@ -141,6 +167,13 @@ def first_image_stage() -> str:
     """The line a newly registered image enters: preprocessing's, or OCR's when it's off."""
     pre = STAGES["preprocess"]
     return pre.waits_in if is_enabled("preprocess") else pre.goes_to
+
+def first_line_length(up_to: int) -> int:
+    """How many images wait in the first line. Stops counting at up_to + 1."""
+    line = first_image_stage()
+    waiting = IntakeImage.objects.filter(stage=line)
+    return waiting[:up_to + 1].count()
+
 
 
 def model_of(stage: str):
@@ -289,7 +322,7 @@ def folders_ready(folder_ids) -> list[IntakeFolder]:
 def route_folder(folder: IntakeFolder, to: str, reason: str) -> bool:
     """Moves a folder out of 'reading' exactly once. If two OCR bots finish the last two
     images of the same folder at the same moment, only one of them wins this update."""
-    extra = {"finished_at": timezone.now()} if to in ("done", "manual", "failed") else {}
+    extra = {"finished_at": timezone.now()} if to in ("done", "manual", "discard", "failed") else {}
     moved = bool(IntakeFolder.objects.filter(id=folder.id, stage="reading").update(
         stage=to, route_reason=reason[:255], **extra))
     if moved:
@@ -323,6 +356,101 @@ def per_minute(stage: str, window: int = 5) -> float:
     return round(total / minutes, 1)
 
 
+def history(minutes: int = 30) -> dict:
+    """Per stage, how many items were finished and failed in each of the last `minutes` minutes
+    (oldest first; a quiet minute is 0). The Live flow page draws its speed bars from this."""
+    now = timezone.now().replace(second=0, microsecond=0)
+    times = [now - timedelta(minutes=minutes - 1 - i) for i in range(minutes)]
+    found = {(stage, minute): (done, failed) for stage, minute, done, failed in
+             StageMinute.objects.filter(minute__gte=times[0]).values_list("stage", "minute", "done", "failed")}
+    return {"minutes": times,
+            "stages": {name: {"done": [found.get((name, t), (0, 0))[0] for t in times],
+                              "failed": [found.get((name, t), (0, 0))[1] for t in times]}
+                       for name in BOT_STAGES}}
+
+
+def live() -> dict:
+    """The in-depth part of the Live flow page: how long the oldest item of every line has waited,
+    what each bot holds right now, how the newest OCR calls went, where the folders read in the
+    last minute were sent, and the newest folders that were read."""
+    now = timezone.now()
+
+    def age(t):
+        return None if t is None else max(0, int((now - t).total_seconds()))
+
+    stages, holding = {}, {}
+    for name, s in STAGES.items():
+        Model = model_of(name)
+        line = Model.objects.filter(stage=s.waits_in).order_by("id")
+        if s.level == "image":                      # an image has no time of its own: its folder's is used
+            oldest = line.values_list("folder__discovered_at", flat=True).first()
+        else:
+            first = line.values_list("read_at", "discovered_at").first()
+            oldest = (first[0] or first[1]) if first else None
+        stages[name] = {"oldest_waiting_seconds": age(oldest)}
+        label = "file_name" if s.level == "image" else "name"
+        held = Model.objects.filter(stage=s.working).order_by("taken_at")
+        for bot, item, taken in held.values_list("taken_by", label, "taken_at")[:500]:
+            h = holding.setdefault(bot, {"stage": name, "count": 0, "oldest_seconds": age(taken), "items": []})
+            h["count"] += 1
+            if len(h["items"]) < 6:
+                h["items"].append(item)
+
+    calls = list(IntakeImage.objects.filter(stage="read").order_by("-id")
+                 .values_list("duration_ms", "api_attempts", "confidence", "plate_number")[:200])
+    times = [d for d, _, _, _ in calls if d is not None]
+    sure = [c for _, _, c, plate in calls if plate and c is not None]
+    ocr = {"sample": len(calls),
+           "avg_ms": round(sum(times) / len(times)) if times else None,
+           "slowest_ms": max(times) if times else None,
+           "retried": sum(1 for _, a, _, _ in calls if a and a > 1),
+           "no_plate": sum(1 for _, _, _, plate in calls if not plate),
+           "avg_confidence": round(sum(sure) / len(sure), 3) if sure else None}
+
+    routed = {"trip": 0, "llm": 0, "manual": 0, "discard": 0}
+    for route, n in (IntakeFolder.objects.filter(read_at__gte=now - timedelta(seconds=60))
+                     .values_list("ocr_route").annotate(n=Count("id"))):
+        if route in routed:
+            routed[route] = n
+
+    recent = [{"id": f.id, "name": f.name, "plate": f.plate, "city": f.plate_city, "confidence": f.confidence,
+               "stage": f.stage, "reason": f.route_reason, "images": f.image_count, "read_at": f.read_at,
+               "seconds_to_read": max(0, int((f.read_at - f.discovered_at).total_seconds()))}
+              for f in IntakeFolder.objects.filter(read_at__gte=now - timedelta(minutes=30)).order_by("-read_at")[:25]]
+    return {"now": now, "stages": stages, "holding": holding, "ocr": ocr, "routed_last_minute": routed,
+            "recent": recent}
+
+
+# The OCR decision's answer -> the short name stored in IntakeFolder.ocr_route.
+OCR_ROUTES = {"needs_trip": "trip", "needs_llm": "llm", "manual": "manual", "discard": "discard"}
+
+
+def routed_folders(route: str, search: str = "", page: int = 1, size: int = 50) -> dict:
+    """The folders the OCR decision sent one way (trip / llm / manual / discard), newest first,
+    with how many went each way and the limits the decision uses (Routes page)."""
+    from .models import Folder
+    counts = {name: 0 for name in OCR_ROUTES.values()}
+    for name, n in IntakeFolder.objects.exclude(ocr_route="").values_list("ocr_route").annotate(n=Count("id")):
+        if name in counts:
+            counts[name] = n
+    found = IntakeFolder.objects.filter(ocr_route=route)
+    if search:
+        found = found.filter(Q(name__icontains=search) | Q(plate_number__icontains=search))
+    total = found.count()
+    pages = max(1, -(-total // size))
+    page = min(max(1, page), pages)
+    rows = list(found.order_by("-read_at", "-id")[(page - 1) * size:page * size])
+    results = dict(Folder.objects.filter(path__in=[f.path for f in rows]).values_list("path", "id"))
+    cfg = settings_of("ocr")
+    return {"route": route, "counts": counts, "count": total, "page": page, "pages": pages,
+            "limits": {"trip": cfg.get("trip_if_confidence_at_least"), "llm": cfg.get("llm_if_confidence_at_least"),
+                       "manual": cfg.get("manual_if_confidence_at_least")},
+            "results": [{"id": f.id, "result_id": results.get(f.path), "name": f.name, "plate": f.plate,
+                         "city": f.plate_city, "confidence": f.confidence, "images": f.image_count,
+                         "reason": f.route_reason, "stage": f.stage, "stage_label": f.get_stage_display(),
+                         "read_at": f.read_at} for f in rows]}
+
+
 def line_stats() -> dict:
     """Per stage: waiting, working, failed, and finished per minute. Plus folder totals."""
     images = dict(IntakeImage.objects.values_list("stage").annotate(n=Count("id")))
@@ -337,7 +465,7 @@ def line_stats() -> dict:
 
 
 # ---------------------------------------------------------------- maintenance (Pipeline page)
-REOPENABLE = ("needs_llm", "needs_trip", "manual", "failed")   # folder lines a retried image may reopen
+REOPENABLE = ("needs_llm", "needs_trip", "manual", "discard", "failed")   # folder lines a retried image may reopen
 
 
 @traced
@@ -372,7 +500,7 @@ def retry(level: str, ids=None) -> dict:
             # images failed before failed_in existed: start them from the beginning
             moved += failed.filter(failed_in="").update(stage="new", attempts=0, last_error="")
             reopened = IntakeFolder.objects.filter(id__in=folder_ids, stage__in=REOPENABLE).update(
-                stage="reading", route_reason="", finished_at=None)
+                stage="reading", route_reason="", ocr_route="", finished_at=None)
     return {"moved": moved, "folders_reopened": reopened}
 
 

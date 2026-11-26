@@ -27,7 +27,7 @@ from .serializers import (FolderDetailSerializer, FolderListSerializer, JobSeria
 from . import schema as docs
 from .services import ReviewError, apply_review
 
-ROUTE_KEYS = [Route.PROCESSED, Route.ACCEPTED, Route.REVIEW, Route.NO_PLATE, Route.FAILED]
+ROUTE_KEYS = [Route.PROCESSED, Route.ACCEPTED, Route.REVIEW, Route.NO_PLATE, Route.DISCARDED, Route.FAILED]
 
 
 # ---------------------------------------------------------------- login

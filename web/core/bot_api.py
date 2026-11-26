@@ -159,6 +159,53 @@ def _overview() -> dict:
     }
 
 
+@docs.PIPELINE_HISTORY
+@api_view(["GET"])
+def pipeline_history(request):
+    """?minutes=30 (5 to 240): finished and failed items per stage, minute by minute (Live flow page)."""
+    try:
+        minutes = min(max(int(request.query_params.get("minutes", 30)), 5), 240)
+    except ValueError:
+        return Response({"detail": "minutes must be a number."}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(stage_queue.history(minutes))
+
+
+@docs.PIPELINE_LIVE
+@api_view(["GET"])
+def pipeline_live(request):
+    """What is happening right now, in depth: the oldest wait per line, what every bot holds,
+    the newest OCR calls, where folders were just sent, the newest folders read (Live flow page)."""
+    return Response(stage_queue.live())
+
+
+@docs.PIPELINE_ROUTES
+@api_view(["GET"])
+def pipeline_routes(request):
+    """GET ?route=trip|llm|manual|discard&q=&page=: the folders the OCR decision sent that way,
+    newest first, 50 a page, with how many went each way."""
+    route = request.query_params.get("route", "trip")
+    if route not in stage_queue.OCR_ROUTES.values():
+        return Response({"detail": "route must be trip, llm, manual or discard."}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        page = int(request.query_params.get("page", 1))
+    except ValueError:
+        return Response({"detail": "page must be a number."}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(stage_queue.routed_folders(route, request.query_params.get("q", "").strip(), page))
+
+
+@docs.OCR_REPORT
+@api_view(["GET"])
+def ocr_report(request):
+    """GET ?minutes=180: how fast the OCR API answers, how often it fails and why, how that
+    changes with the number of calls at once, per bot, and tuning notes (OCR report page)."""
+    from . import ocr_report as reports
+    try:
+        minutes = int(request.query_params.get("minutes", 180))
+    except ValueError:
+        return Response({"detail": "minutes must be a number."}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(reports.report(min(max(minutes, 10), 7 * 24 * 60)))
+
+
 def _failed_count(stage: str) -> int:
     from .models import IntakeFolder, IntakeImage
     if stage not in STAGES:
