@@ -91,13 +91,23 @@ stages:                         # (Pipeline page) = can also be changed live the
     parallel: 3
     max_attempts: 2
     stuck_after_minutes: 15
-    placeholder_seconds: 0.2    # pretend work per folder until the real LLM service exists
+    placeholder_seconds: 0.2    # PostgreSQL mode only: pretend work per folder
+    # mode: kafka               # or env ANPR_LLM_MODE=kafka: ask the LLM service through Kafka
+    trip_if_confidence_at_least: 0.85   # kafka mode: the LLM's answer goes to trip from this confidence, else manual
+    enabled: true
   trip:
     batch_size: 20
     parallel: 4
     max_attempts: 3
     stuck_after_minutes: 10
     placeholder_seconds: 0.05   # pretend work per folder until the real trip service exists
+
+# ---------------------------------------------------------------- the mock LLM service (make llm-mock)
+# Stands in for the real LLM service until it exists. It is NOT part of the pipeline: stop it and
+# start the real service on the same two topics, nothing else changes.
+llm_service:
+  mock_latency_seconds: 0.5     # pretend the LLM needs this long for a folder
+  mock_fail_rate: 0.0           # 0.1 = every tenth answer says ok=false (to test asking again)
 
 # ---------------------------------------------------------------- Kafka (reader.mode: kafka)
 # Where Kafka is: env KAFKA_BOOTSTRAP_SERVERS (localhost:9094 on the laptop, kafka:9092 in Docker).
@@ -107,11 +117,15 @@ kafka:
   groups:
     reader: anpr-readers  
     ocr: anpr-ocr      # consumer group of the reader bots: they share the partitions
+    llm: anpr-llm      # consumer group of the llm bots
+
   topics:
     folders: anpr.folders       # upstream -> reader bots (used now)
     failed: anpr.failed         # messages that can never work, with the reason (used now)
     # Reserved for when the later stages move from PostgreSQL to Kafka (not used yet):
     preprocess: anpr.preprocess # reader -> preprocess bots
-    ocr: anpr.ocr               # preprocess (or reader, if preprocessing is off) -> ocr bots
-    llm: anpr.llm               # ocr -> llm bots
+    ocr: anpr.ocr               # preprocess (or reader, if preprocessing is off) -> ocr bots 
+    llm_requests: anpr.llm.requests   # ocr bots -> LLM service (we produce)
+    llm_results: anpr.llm.results               # ocr -> llm bots
     trip: anpr.trip             # ocr / llm -> trip bots
+

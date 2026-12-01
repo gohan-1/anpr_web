@@ -48,7 +48,9 @@ EDITABLE_SETTINGS = {
 
 # Stages that may be switched off on the Pipeline page. Images then skip them: with
 # preprocessing off, the reader puts new images straight into the OCR line.
-CAN_SWITCH_OFF = {"preprocess"}
+CAN_SWITCH_OFF = {"preprocess","llm"}
+LLM_OFF_GOES_TO = "manual"      # LLM switched off: its folders go to a person instead
+LLM_OFF_REASON = "LLM is switched off"
 
 
 def settings_of(stage: str) -> dict:
@@ -143,13 +145,18 @@ def set_enabled(stage: str, on: bool, user: str = "") -> int:
 
 def skip_switched_off() -> int:
     """Moves items waiting in the line of a switched-off stage on to the next line. Called
-    when a stage is switched off, and by the housekeeping round (an image registered at the
-    very moment of switching can still land in the old line)."""
+    when a stage is switched off, and by the housekeeping round (an item can still land in
+    the old line at the very moment of switching)."""
     moved = 0
     for name in CAN_SWITCH_OFF:
-        if not is_enabled(name):
-            s = STAGES[name]
-            moved += model_of(name).objects.filter(stage=s.waits_in).update(stage=s.goes_to)
+        if is_enabled(name):
+            continue
+        waiting = model_of(name).objects.filter(stage=STAGES[name].waits_in)
+        if name == "llm":               # folders: they are finished for the bots, a person decides
+            moved += waiting.update(stage=LLM_OFF_GOES_TO, route_reason=LLM_OFF_REASON,
+                                    finished_at=timezone.now())
+        else:                           # preprocessing: images go straight to the OCR line
+            moved += waiting.update(stage=STAGES[name].goes_to)
     if moved:
         _send_ready_to_ocr()
     return moved
@@ -501,6 +508,11 @@ def retry(level: str, ids=None) -> dict:
             moved += failed.filter(failed_in="").update(stage="new", attempts=0, last_error="")
             reopened = IntakeFolder.objects.filter(id__in=folder_ids, stage__in=REOPENABLE).update(
                 stage="reading", route_reason="", ocr_route="", finished_at=None)
+            # OCR in Kafka mode: a folder is sent to the OCR topic only once (sent_to remembers it).
+            # Forget that for these folders, or no OCR bot would ever hear about the retried images.
+            IntakeFolder.objects.filter(id__in=folder_ids, stage="reading").update(sent_to="")
+    if level == "image" and moved:
+        _send_ready_to_ocr()              # Kafka OCR: send them now (does nothing in PostgreSQL mode)
     return {"moved": moved, "folders_reopened": reopened}
 
 

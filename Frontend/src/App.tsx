@@ -10,6 +10,7 @@ import Logs from "./pages/Logs.jsx";
 import Flow from "./pages/Flow.jsx";
 import RoutesPage from "./pages/Routes.jsx";
 import OcrReport from "./pages/OcrReport.jsx";
+import Tuning from "./pages/Tuning.jsx";
 import EnvBadge, { ReadOnlyBanner } from "./components/EnvBadge.jsx";
 import Icon from "./components/Icon.jsx";
 
@@ -24,6 +25,7 @@ export default function App() {
         <Route path="flow" element={<Flow />} />
         <Route path="routes" element={<RoutesPage />} />
         <Route path="ocr-report" element={<OcrReport />} />
+        <Route path="tuning" element={<Tuning />} />
         <Route path="folders" element={<Folders />} />
         <Route path="folders/:id" element={<Review />} />
         <Route path="review" element={<Review />} />
@@ -40,6 +42,7 @@ const NAV = [
   { to: "/flow", label: "Live flow", icon: "pulse" },
   { to: "/routes", label: "Where folders went", icon: "split" },
   { to: "/ocr-report", label: "OCR report", icon: "chart" },
+  { to: "/tuning", label: "Tuning", icon: "tune" },
   { to: "/folders", label: "Folders", icon: "folder" },
   { to: "/bots", label: "Bots", icon: "bot" },
   { to: "/logs", label: "Logs", icon: "log" },

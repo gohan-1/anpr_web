@@ -307,6 +307,38 @@ class OcrStageTests(TestCase):
             i.stage = "failed"
         self.assertEqual(decide(imgs, cfg)[:2], ("manual", "No image could be read by the OCR API"))
 
+    def _read_with_confidence(self, confidence):
+        IntakeImage.objects.update(stage="read", plate_number="AB12", confidence=confidence)
+        return IntakeFolder.objects.get()
+
+    def test_llm_switched_off_sends_unclear_folders_to_manual(self):
+        from core.ocr_results import finish_folder
+        stage_queue.set_enabled("llm", False)
+        self.assertTrue(finish_folder(self._read_with_confidence(0.8), {}))      # 0.8 would go to the LLM
+        folder = IntakeFolder.objects.get()
+        self.assertEqual((folder.stage, folder.ocr_route), ("manual", "manual"))
+        self.assertTrue(folder.route_reason.startswith("LLM is switched off"))
+        self.assertTrue(Folder.objects.get().reason.startswith("LLM is switched off"))
+
+    def test_llm_switched_off_moves_waiting_folders_and_on_again_uses_the_llm(self):
+        from core.ocr_results import finish_folder
+        IntakeFolder.objects.update(stage="needs_llm")                           # waits for the LLM
+        self.assertEqual(stage_queue.set_enabled("llm", False), 1)
+        folder = IntakeFolder.objects.get()
+        self.assertEqual((folder.stage, folder.route_reason), ("manual", "LLM is switched off"))
+        stage_queue.set_enabled("llm", True)
+        self.assertEqual(IntakeFolder.objects.get().stage, "manual")             # not brought back
+        other = make_folder("next", images=1)
+        IntakeImage.objects.filter(folder=other).update(stage="read", plate_number="AB12", confidence=0.8)
+        finish_folder(other, {})
+        self.assertEqual(IntakeFolder.objects.get(name="next").stage, "needs_llm")
+
+    def test_llm_switched_off_leaves_clear_folders_alone(self):
+        from core.ocr_results import finish_folder
+        stage_queue.set_enabled("llm", False)
+        finish_folder(self._read_with_confidence(0.97), {})
+        self.assertEqual(IntakeFolder.objects.get().stage, "needs_trip")
+
     def test_the_plate_confidence_is_the_one_used(self):
         from pipeline.api_client import parse_response
         two = {"plate_": [{"text": "111", "confidance": 99, "plate_conf": 50},

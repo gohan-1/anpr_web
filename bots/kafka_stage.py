@@ -42,6 +42,11 @@ class KafkaStageBot(StageBot):
     def run(self) -> None:
         self.register()
         log(self.bot_id, f"Kafka mode: group {self.group}, topic {self.topic}, Kafka at {kc.servers()}")
+        # Images still held under my name come from my previous run (stopped or killed in the middle).
+        # Give them back now: otherwise they look held by a LIVE bot, and whoever gets their folder's
+        # message waits stuck_after_minutes for them, without polling, which blocks the whole group.
+        if back := stage_queue.reclaim(self.stage, self.name, self.scfg["max_attempts"]):
+            log(self.bot_id, f"Gave back {back} item(s) held by my previous run", "warning")
         kc.ensure_topics([self.topic, self.failed_topic], self.partitions)
         consumer = kc.make_consumer(self.group, [self.topic])
         producer = kc.make_producer()

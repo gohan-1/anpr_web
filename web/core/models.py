@@ -209,6 +209,14 @@ class IntakeFolder(models.Model):
     read_at = models.DateTimeField(null=True, blank=True)    # when its last image was through OCR
     image_count = models.PositiveIntegerField(default=0)
     sent_to = models.CharField(max_length=100, blank=True)        # Kafka topic it was last published to
+    # LLM in Kafka mode: the request we wait for, and what the LLM answered (the OCR fields above stay)
+    llm_request_id = models.CharField(max_length=40, blank=True)   # the newest request; older answers are ignored
+    llm_plate_number = models.CharField(max_length=32, blank=True)
+    llm_plate_code = models.CharField(max_length=32, blank=True)
+    llm_plate_city = models.CharField(max_length=32, blank=True)
+    llm_confidence = models.FloatField(null=True, blank=True)
+    llm_asked_at = models.DateTimeField(null=True, blank=True)
+    llm_answered_at = models.DateTimeField(null=True, blank=True)
     duplicate_count = models.PositiveIntegerField(default=0)
     total_bytes = models.BigIntegerField(default=0)
     folder_modified_at = models.DateTimeField(null=True)
@@ -306,6 +314,52 @@ class StageSettings(models.Model):
 
     def __str__(self):
         return f"{self.stage} settings"
+
+
+class TuningRun(models.Model):
+    """One test run on the Tuning page: "from now, measure this stage with the settings it has".
+    The settings are written down at the start, the result is worked out from what the bots
+    recorded between start and end (StageMinute, and OcrCall for OCR). Runs are compared to
+    find the setting that gives the most good results a minute."""
+    stage = models.CharField(max_length=12, db_index=True)
+    name = models.CharField(max_length=80)
+    started_at = models.DateTimeField()
+    ends_at = models.DateTimeField(null=True, blank=True)      # planned end (a run of N minutes); empty = until stopped
+    stopped_at = models.DateTimeField(null=True, blank=True)   # stopped by hand before the planned end
+    started_by = models.CharField(max_length=150, blank=True)
+    settings = models.JSONField(default=dict, blank=True)      # bots, items at the same time, limits... at the start
+
+    class Meta:
+        ordering = ["-started_at"]
+
+    def __str__(self):
+        return f"{self.stage}: {self.name}"
+
+
+class LlmCall(models.Model):
+    """One request to the LLM service for one folder, and its answer when it came.
+    Every request is kept, also unanswered and failed ones, like OcrCall for the OCR API."""
+    folder = models.ForeignKey(IntakeFolder, on_delete=models.CASCADE, related_name="llm_calls")
+    request_id = models.CharField(max_length=40, unique=True)       # "<folder id>-<request number>"
+    attempt = models.PositiveSmallIntegerField(default=1)
+    asked_at = models.DateTimeField(db_index=True)
+    answered_at = models.DateTimeField(null=True, blank=True, db_index=True)   # empty = no answer (yet)
+    bot = models.CharField(max_length=50, blank=True)               # the LLM bot that read the answer
+    ok = models.BooleanField(default=False, db_index=True)
+    plate_number = models.CharField(max_length=32, blank=True)
+    plate_code = models.CharField(max_length=32, blank=True)
+    plate_city = models.CharField(max_length=32, blank=True)
+    confidence = models.FloatField(null=True, blank=True)
+    model = models.CharField(max_length=80, blank=True)             # which model answered, as the service says
+    duration_ms = models.PositiveIntegerField(null=True, blank=True)   # the service's own time for this request
+    raw_response = models.JSONField(null=True, blank=True)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-asked_at"]
+
+    def __str__(self):
+        return f"{self.request_id} {'ok' if self.ok else 'no answer' if not self.answered_at else 'failed'}"
 
 
 class OcrCall(models.Model):

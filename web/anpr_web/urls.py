@@ -4,7 +4,7 @@ from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
 admin.site.site_header = "ANPR Pipeline"
-admin.site.index_title = "ANPR Pipeline"
+admin.site.index_title = "Admin"
 
 urlpatterns = [
     path("admin/", admin.site.urls),      # Django admin (back office)

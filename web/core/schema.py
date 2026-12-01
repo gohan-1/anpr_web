@@ -199,6 +199,70 @@ PIPELINE_ROUTES = extend_schema(
                      "stage": "needs_trip", "stage_label": "Waiting for trip", "read_at": "2026-11-25T10:03:18Z"}]},
         response=True, status=200)])
 
+_RUN = {"id": 3, "stage": "ocr", "label": "OCR", "unit": "images", "name": "2 bots × 2 at the same time",
+        "started_at": "2026-11-30T09:00:00Z", "ended_at": "2026-11-30T09:10:00Z", "ends_at": "2026-11-30T09:10:00Z",
+        "running": False, "started_by": "operator",
+        "settings": {"bots_on": 2, "bots_running": 2, "parallel": 2, "batch_size": 20, "max_attempts": 3,
+                     "mode": "kafka", "enabled": True, "rate_limits": [0, 0], "at_once": 4,
+                     "calls_per_second_cap": None},
+        "result": {"minutes": 10.0, "done": 451, "failed": 160, "failure_rate": 0.2619, "per_minute": 45.1,
+                   "calls": 611, "p50_ms": 2186, "p95_ms": 4100, "at_once": 3.6,
+                   "top_error": "HTTP 503: All servers failed"},
+        "enough": True, "best": True}
+
+TUNING = extend_schema(
+    tags=["Pipeline"], summary="Tuning: bots, speed and verdict of every stage, and the test runs",
+    description="`stages[].verdict` is one of off, idle, stopped, failing, bottleneck, behind, ok. The bottleneck is "
+                "the stage whose line needs the longest time to empty. `runs` are the test runs, newest first. "
+                "`best` is worked out from the finished runs, one entry per stage: `status` is untested, too_much, "
+                "searching, capped or found; `best` is the smallest setting within 10% of the highest speed, `limit` "
+                "the next bigger setting that did not help, `next` the setting to test next.",
+    parameters=[OpenApiParameter("minutes", int, description="Period to look at, 10 to 10080 (default 60)")],
+    responses={200: OpenApiTypes.OBJECT, 400: ERROR},
+    examples=[_ex("One hour", {
+        "now": "2026-11-30T09:15:00Z", "minutes": 60,
+        "stages": [{"stage": "ocr", "label": "OCR", "unit": "images", "bots_on": 4, "bots_running": 4, "parallel": 8,
+                    "batch_size": 20, "max_attempts": 3, "mode": "kafka", "enabled": True,
+                    "rate_limits": [0.5, 1, 1.5, 0], "at_once": 32, "calls_per_second_cap": None,
+                    "waiting": 33396, "working": 55, "failed_for_good": 32, "done": 2030, "failed": 3100,
+                    "failure_rate": 0.6043, "failures_counted_in": "calls", "attempts": 5130, "minutes_worked": 60, "per_minute_now": 33.8, "per_minute_period": 33.8,
+                    "minutes_to_empty": 988.0, "verdict": "failing"}],
+        "series": {"bucket_minutes": 2, "stages": {"ocr": [{"t": "2026-11-30T08:16:00Z", "done": 70, "failed": 101}]}},
+        "advice": [{"level": "bad", "stage": "ocr", "title": "OCR fails a lot",
+                    "text": "60% of its work failed in this period."}],
+        "best": [{"stage": "ocr", "label": "OCR", "unit": "images", "status": "found", "tested": 2,
+                  "title": "Best: 2 bots × 2 at the same time",
+                  "text": "It gives 45.1 images a minute. More does not help: 2 bots × 8 at the same time was 62% failed.",
+                  "best": {"bots": 2, "parallel": 2, "cap": None, "at_once": 4, "runs": 1, "minutes": 10.0,
+                           "per_minute": 45.1, "failure_rate": 0.1, "name": "2 bots × 2 at the same time"},
+                  "limit": {"bots": 2, "parallel": 8, "cap": None, "at_once": 16, "runs": 1, "minutes": 10.0,
+                            "per_minute": 20.0, "failure_rate": 0.62, "name": "2 bots × 8 at the same time",
+                            "reason": "62% failed"},
+                  "next": {"bots": 2, "parallel": 5, "name": "2 bots × 5 at the same time"},
+                  "points": [], "limits": ["Kafka mode: the topic has 6 partitions, so more than 6 bots get no work."],
+                  "from_history": False, "current_is_best": False, "minutes_to_empty": 740.5}],
+        "runs": [_RUN], "run_minutes": [5, 10, 15, 30, 60]}, response=True, status=200)])
+
+TUNING_START = extend_schema(
+    tags=["Pipeline"], summary="Start a test run of one stage with the settings it has now",
+    description="A run of the same stage that is still going is ended first. Without `minutes` it runs until stopped.",
+    request=inline_serializer("TuningRunStart", {
+        "stage": serializers.CharField(help_text="reader, preprocess, ocr, llm or trip"),
+        "name": serializers.CharField(required=False, help_text="Empty = named after the settings"),
+        "minutes": serializers.IntegerField(required=False, min_value=1, max_value=1440)}),
+    responses={201: OpenApiTypes.OBJECT, 400: ERROR},
+    examples=[_ex("Ten minutes of OCR", {"stage": "ocr", "name": "2 bots × 2", "minutes": 10}, request=True),
+              _ex("Started", {"id": 3, "runs": [_RUN]}, response=True, status=201)])
+
+TUNING_STOP = extend_schema(
+    tags=["Pipeline"], summary="End a running test run now", request=None,
+    responses={200: OpenApiTypes.OBJECT, 404: ERROR},
+    examples=[_ex("Stopped", {"runs": [_RUN]}, response=True, status=200)])
+
+TUNING_DELETE = extend_schema(
+    tags=["Pipeline"], summary="Remove a test run from the list", request=None,
+    responses={204: None, 404: ERROR})
+
 OCR_REPORT = extend_schema(
     tags=["Pipeline"], summary="OCR API report: answer time, failures and their reasons, effect of load, tuning notes",
     description="Worked out from every stored call to the OCR API in the last `minutes`. `load` groups the calls by "

@@ -29,7 +29,7 @@ REPORT_ARGS = --since $(or $(SINCE),24h) $(if $(BOT),--bot $(BOT))
         docker-up docker-down docker-restart docker-rebuild docker-ps docker-logs docker-scale docker-bots \
         docker-housekeep docker-migrate docker-superuser docker-manage docker-shell docker-psql \
         docker-report docker-reprocess docker-reset \
-        kafka-up kafka-down kafka-check kafka-publish kafka-producer kafka-lag kafka-failed docs \
+        kafka-up kafka-down kafka-check kafka-publish kafka-producer kafka-lag kafka-failed llm-mock docs \
         start-% stop-% restart-% logs-%
 
 help:  ## Show this list
@@ -160,6 +160,9 @@ kafka-publish:  ## Send ALL folders once (sent before or not). Default: every so
 
 kafka-producer:  ## Start the producer (watches data/, sends NEW folders to Kafka); make start does it in Kafka mode
 	@$(SERVICES) start producer
+
+llm-mock:  ## Start the mock LLM service in this terminal (Ctrl+C stops it). Needs ANPR_LLM_MODE=kafka for the bots
+	@cd $(ROOT) && $(PY) -m services.llm_mock
 
 kafka-lag:  ## Per partition: which reader has it and how many messages wait (LAG)
 	@$(COMPOSE) exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group anpr-readers

@@ -53,6 +53,8 @@ class Command(BaseCommand):
                 self.stdout.write(f"Routed {routed} folder(s) whose images were all finished")
             if sent := housekeeping.publish_ready_folders():
                 self.stdout.write(f"Sent {sent} folder(s) to the OCR topic")
+            if asked := housekeeping.ask_llm():
+                self.stdout.write(f"Asked the LLM about {asked} folder(s)")
             if docker and (changed := housekeeping.assign_reader_shards(stale)):
                 self.stdout.write(f"Gave {changed} reader bot(s) a new shard")
             if docker and (gone := housekeeping.remove_dead_bots(dead_after)):

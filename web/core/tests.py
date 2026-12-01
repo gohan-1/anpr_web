@@ -293,6 +293,166 @@ class PipelineHistoryTests(APITestCase):
         self.assertEqual(len(self.client.get("/api/pipeline/history/?minutes=1").json()["minutes"]), 5)
 
 
+from datetime import timedelta  # noqa: E402
+
+
+class TuningTests(APITestCase):
+    """The Tuning page: a verdict per stage, and test runs that can be compared."""
+
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        self.client.force_authenticate(get_user_model().objects.create_user("tuner", password="x"))
+
+    def _image(self, n, stage="cleaned"):
+        from django.utils import timezone
+        from core.models import IntakeFolder, IntakeImage
+        folder = IntakeFolder.objects.create(path=f"/d/t{n}", name=f"t{n}", source="data", accuracy="high", priority=1)
+        return IntakeImage.objects.create(folder=folder, file_name="a.jpg", path=f"/d/t{n}/a.jpg", size_bytes=1,
+                                          sha256=f"t{n}", modified_at=timezone.now(), stage=stage)
+
+    def test_each_stage_gets_a_verdict(self):
+        from django.utils import timezone
+        from core.models import IntakeFolder, OcrCall, StageMinute
+        make_bot("ocr-1", desired_running=True, state="running", rate_limit=0.5)
+        make_bot("ocr-2", desired_running=True, state="running")
+        make_bot("trip-1", "trip", desired_running=True, state="running")
+        for n in range(3):
+            self._image(n)                                                   # 3 images wait for OCR
+        IntakeFolder.objects.filter(name="t0").update(stage="needs_llm")      # 1 folder waits for the LLM, no LLM bot
+        minute = timezone.now().replace(second=0, microsecond=0) - timedelta(minutes=2)
+        StageMinute.objects.create(stage="ocr", minute=minute, done=30, failed=70)
+        image = self._image(9, stage="read")
+        for n in range(100):                                                  # OCR failures are counted per call
+            OcrCall.objects.create(image=image, bot="ocr-1", called_at=minute + timedelta(seconds=n % 60),
+                                   duration_ms=1000, ok=n < 30, status_code=200 if n < 30 else 503)
+        data = self.client.get("/api/tuning/?minutes=60").json()
+        by = {s["stage"]: s for s in data["stages"]}
+        self.assertEqual([s["stage"] for s in data["stages"]], ["reader", "preprocess", "ocr", "llm", "trip"])
+        self.assertEqual({k: v["verdict"] for k, v in by.items()},
+                         {"reader": "idle", "preprocess": "idle", "ocr": "failing", "llm": "stopped", "trip": "idle"})
+        ocr = by["ocr"]
+        self.assertEqual((ocr["bots_on"], ocr["bots_running"], ocr["parallel"], ocr["at_once"]), (2, 2, 8, 16))
+        self.assertEqual((ocr["rate_limits"], ocr["calls_per_second_cap"]), ([0.5, 0], None))
+        self.assertEqual((ocr["waiting"], ocr["done"], ocr["failed"], ocr["failure_rate"]), (3, 30, 70, 0.7))
+        self.assertEqual((ocr["failures_counted_in"], ocr["attempts"], by["trip"]["failures_counted_in"]), ("calls", 100, "folders"))
+        self.assertEqual([n["title"] for n in data["advice"]][:2],
+                         ["OCR fails a lot", "LLM: 1 folders wait, but no bot is running"])
+        self.assertEqual(sum(p["done"] for p in data["series"]["stages"]["ocr"]), 30)
+        self.assertEqual(self.client.get("/api/tuning/?minutes=x").status_code, 400)
+
+    def test_the_slowest_line_is_the_bottleneck(self):
+        from django.utils import timezone
+        from core.models import StageMinute
+        make_bot("ocr-1", desired_running=True, state="running")
+        for n in range(200):
+            self._image(n)
+        minute = timezone.now().replace(second=0, microsecond=0) - timedelta(minutes=1)
+        StageMinute.objects.create(stage="ocr", minute=minute, done=10, failed=0)
+        ocr = {s["stage"]: s for s in self.client.get("/api/tuning/").json()["stages"]}["ocr"]
+        self.assertEqual(ocr["verdict"], "bottleneck")
+        self.assertGreater(ocr["minutes_to_empty"], 10)
+
+    def test_test_runs_are_measured_and_the_best_is_marked(self):
+        from django.utils import timezone
+        from core.models import OcrCall, TuningRun
+        make_bot("ocr-1", desired_running=True, state="running")
+        image = self._image(1)
+        now = timezone.now()
+
+        def run(name, start_ago, minutes, ok, failed):
+            start = now - timedelta(minutes=start_ago)
+            r = TuningRun.objects.create(stage="ocr", name=name, started_at=start,
+                                         ends_at=start + timedelta(minutes=minutes), settings={"bots_on": 1})
+            for n in range(ok + failed):
+                OcrCall.objects.create(image=image, bot="ocr-1", called_at=start + timedelta(seconds=10 + n),
+                                       duration_ms=2000, ok=n < ok, status_code=200 if n < ok else 503)
+            return r
+        run("light", 60, 10, ok=100, failed=0)
+        run("heavy", 40, 10, ok=50, failed=150)
+        run("too short", 20, 1, ok=5, failed=0)
+        runs = {r["name"]: r for r in self.client.get("/api/tuning/").json()["runs"]}
+        light, heavy = runs["light"]["result"], runs["heavy"]["result"]
+        self.assertEqual((light["done"], light["per_minute"], light["failure_rate"], light["p50_ms"]), (100, 10.0, 0.0, 2000))
+        self.assertEqual((heavy["done"], heavy["failed"], heavy["per_minute"], heavy["failure_rate"]), (50, 150, 5.0, 0.75))
+        self.assertEqual(heavy["at_once"], round(200 * 2000 / (10 * 60_000), 1))
+        self.assertEqual({k: (v["best"], v["enough"], v["running"]) for k, v in runs.items()},
+                         {"light": (True, True, False), "heavy": (False, True, False), "too short": (False, False, False)})
+
+    def _trip_run(self, bots, parallel, done, failed=0, minutes=10):
+        """A finished test run of the trip stage with this setting and this much work."""
+        from django.utils import timezone
+        from core.models import StageMinute, TuningRun
+        self._runs = getattr(self, "_runs", 0) + 1
+        start = (timezone.now() - timedelta(days=1)).replace(second=0, microsecond=0) + timedelta(hours=self._runs)
+        TuningRun.objects.create(stage="trip", name=f"run {self._runs}", started_at=start,
+                                 ends_at=start + timedelta(minutes=minutes),
+                                 settings={"bots_on": bots, "bots_running": bots, "parallel": parallel})
+        StageMinute.objects.create(stage="trip", minute=start + timedelta(minutes=1), done=done, failed=failed)
+
+    def _best(self, stage="trip"):
+        return {b["stage"]: b for b in self.client.get("/api/tuning/").json()["best"]}[stage]
+
+    def test_best_setting_without_runs_says_where_to_start(self):
+        best = self._best()
+        self.assertEqual((best["status"], best["best"], best["next"]["name"]),
+                         ("untested", None, "1 bot × 4 at the same time"))
+
+    def test_best_setting_keeps_searching_until_a_bigger_setting_does_not_help(self):
+        self._trip_run(1, 4, done=100)
+        best = self._best()
+        self.assertEqual((best["status"], best["best"]["name"], best["next"]["name"]),
+                         ("searching", "1 bot × 4 at the same time", "2 bots × 4 at the same time"))
+        self._trip_run(2, 4, done=200)                       # twice as fast: worth it, still no limit
+        self.assertEqual((self._best()["status"], self._best()["best"]["bots"], self._best()["next"]["bots"]), ("searching", 2, 3))
+        self._trip_run(3, 4, done=210)                       # only 5% faster: not worth a third bot
+        best = self._best()
+        self.assertEqual((best["status"], best["best"]["name"], best["best"]["per_minute"]),
+                         ("found", "2 bots × 4 at the same time", 20.0))
+        self.assertEqual((best["limit"]["bots"], best["limit"]["reason"], best["next"]),
+                         (3, "only 5% faster (21.0 a minute)", None))
+
+    def test_best_setting_never_picks_a_setting_that_fails_a_lot(self):
+        self._trip_run(1, 4, done=100)
+        self._trip_run(4, 4, done=300, failed=200)           # fastest, but 40% failed
+        best = self._best()
+        self.assertEqual((best["status"], best["best"]["bots"], best["limit"]["reason"]), ("found", 1, "40% failed"))
+        self.assertEqual(best["next"]["name"], "2 bots × 4 at the same time")     # between 1 and 4 bots: not tested yet
+
+    def test_best_setting_when_everything_fails_says_go_smaller(self):
+        self._trip_run(2, 4, done=50, failed=50)
+        best = self._best()
+        self.assertEqual((best["status"], best["best"], best["next"]["name"]),
+                         ("too_much", None, "1 bot × 4 at the same time"))
+
+    def test_best_setting_same_setting_twice_is_one_point_and_kafka_caps_the_bots(self):
+        self._trip_run(1, 4, done=100)
+        self._trip_run(1, 4, done=200)
+        best = self._best()
+        self.assertEqual((best["tested"], best["best"]["runs"], best["best"]["per_minute"]), (1, 2, 15.0))
+        with patch.dict("os.environ", {"ANPR_OCR_MODE": "kafka"}):
+            ocr = self._best("ocr")
+        self.assertIn("6 partitions", ocr["limits"][0])
+
+    def test_start_stop_and_delete_a_run(self):
+        make_bot("ocr-1", desired_running=True, state="running")
+        make_bot("ocr-2", desired_running=True, state="running")
+        r = self.client.post("/api/tuning/runs/", {"stage": "ocr", "minutes": 10}, format="json")
+        self.assertEqual(r.status_code, 201)
+        first = r.json()["runs"][0]
+        self.assertEqual((first["name"], first["running"], first["settings"]["at_once"], first["started_by"]),
+                         ("2 bots × 8 at the same time", True, 16, "tuner"))
+        second = self.client.post("/api/tuning/runs/", {"stage": "ocr", "name": "again"}, format="json").json()
+        self.assertEqual([(x["name"], x["running"]) for x in second["runs"]],
+                         [("again", True), ("2 bots × 8 at the same time", False)])    # the first one was ended
+        stopped = self.client.post(f"/api/tuning/runs/{second['id']}/stop/").json()
+        self.assertFalse(stopped["runs"][0]["running"])
+        self.assertEqual(self.client.delete(f"/api/tuning/runs/{second['id']}/").status_code, 204)
+        self.assertEqual(self.client.delete(f"/api/tuning/runs/{second['id']}/").status_code, 404)
+        self.assertEqual(self.client.post("/api/tuning/runs/999/stop/").status_code, 404)
+        for bad in ({"stage": "nope"}, {"stage": "ocr", "minutes": 0}, {"stage": "ocr", "minutes": "ten"}):
+            self.assertEqual(self.client.post("/api/tuning/runs/", bad, format="json").status_code, 400)
+
+
 class ResetResultsTests(TestCase):
     def setUp(self):
         self.user = _get_user_model().objects.create_user("keep-me", password="x")

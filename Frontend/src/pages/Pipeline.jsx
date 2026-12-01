@@ -344,12 +344,24 @@ function StageSettings({ stage, onChange }) {
   );
 }
 
-// Preprocessing can be switched off: its waiting images then go straight to the OCR line.
+// A stage that can be switched off: what happens to its waiting items, in words.
+const SWITCH_TEXT = {
+  preprocess: {
+    unit: "images", goes: "go straight to OCR",
+    on: "images are cleaned before OCR", off: "images skip this stage and go straight to OCR",
+  },
+  llm: {
+    unit: "folders", goes: "go to manual correction",
+    on: "unclear folders are checked by the LLM", off: "unclear folders go to manual correction",
+  },
+};
+
 function StageSwitch({ stage, busy, onToggle }) {
+  const text = SWITCH_TEXT[stage.stage] ?? SWITCH_TEXT.preprocess;
   const ask = () => {
     if (stage.enabled && !window.confirm(
-      `Switch ${stage.label.toLowerCase()} off? The ${stage.waiting.toLocaleString()} waiting images go straight to OCR, ` +
-      "and new images skip this stage until you switch it on again.")) return;
+      `Switch ${stage.label.toLowerCase()} off? The ${stage.waiting.toLocaleString()} waiting ${text.unit} ${text.goes}, ` +
+      `and new ${text.unit} skip this stage until you switch it on again.`)) return;
     onToggle(!stage.enabled);
   };
   return (
@@ -357,7 +369,7 @@ function StageSwitch({ stage, busy, onToggle }) {
       <label className="switch">
         <input type="checkbox" role="switch" checked={stage.enabled} disabled={busy} onChange={ask} />
         <span className="switch__track" aria-hidden="true" />
-        <span>{stage.enabled ? "On" : "Off"}: {stage.enabled ? "images are cleaned before OCR" : "images skip this stage and go straight to OCR"}</span>
+        <span>{stage.enabled ? "On" : "Off"}: {stage.enabled ? text.on : text.off}</span>
       </label>
     </div>
   );

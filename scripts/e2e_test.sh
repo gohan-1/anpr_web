@@ -18,7 +18,7 @@ cleanup() {
   [ -n "${KAFKA_OK:-}" ] && "$PY" - "$KTOPIC" <<'KPY' 2>/dev/null
 import sys; from confluent_kafka.admin import AdminClient; import os
 t = sys.argv[1]; a = AdminClient({"bootstrap.servers": os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9094")})
-[f.result(10) for f in a.delete_topics([f"{t}.folders", f"{t}.failed"]).values()]   # wait: the request must really be sent
+[f.result(10) for f in a.delete_topics([x for x in a.list_topics(timeout=5).topics if x.startswith(t + ".")]).values()]   # wait: the request must really be sent
 KPY
   echo "Sandbox (logs, database): $SB"
 }
@@ -37,8 +37,9 @@ cfg["api"].update(mock=True, mock_latency_seconds=0.05, retry_delay_seconds=0)
 cfg["reader"].update(mode="scan", min_folder_age_seconds=0, storage_root=f"{sb}/src", wait_for_files_seconds=2,
                      sources=[{"name": "e2e", "path": f"{sb}/src", "accuracy": "high", "priority": 1}])
 t = sys.argv[3]
-cfg["kafka"]["topics"].update(folders=f"{t}.folders", failed=f"{t}.failed")
-cfg["kafka"]["groups"]["reader"] = f"{t}-readers"
+cfg["kafka"]["topics"].update(folders=f"{t}.folders", failed=f"{t}.failed", ocr=f"{t}.ocr",
+                             llm_requests=f"{t}.llm.requests", llm_results=f"{t}.llm.results")   # never the real topics
+cfg["kafka"]["groups"].update(reader=f"{t}-readers", ocr=f"{t}-ocr", llm=f"{t}-llm")
 cfg["kafka"]["partitions"] = 2
 cfg["pipeline"]["use_prefect"] = False
 for name, st in cfg["stages"].items():
@@ -47,6 +48,10 @@ cfg["stages"]["reader"]["scan_every_seconds"] = 2
 yaml.safe_dump(cfg, open(f"{sb}/settings.yaml", "w"))
 PY
 export ANPR_DB_ENGINE=sqlite ANPR_DB_PATH="$SB/e2e.sqlite3" ANPR_CONFIG="$SB/settings.yaml" ANPR_READER_MODE=scan ANPR_USE_PREFECT=0
+# Your .env is read too (local environment), so every switch it may set is fixed here: the test
+# must not depend on it, and must never join the real OCR topic or write to the real log folder.
+export ANPR_OCR_MODE=postgres ANPR_BOTS_MANAGED_BY=supervisor DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1 \
+       ANPR_READ_ONLY=false ANPR_LOG_DIR="$SB/logs"
 
 PASS=0; FAILN=0
 check() { if eval "$2" >/dev/null 2>&1; then echo "  PASS  $1"; PASS=$((PASS+1)); else echo "  FAIL  $1"; FAILN=$((FAILN+1)); fi; }
@@ -92,8 +97,8 @@ curl -s "${H[@]}" -X POST $URL/bots/$OID/start/ >/dev/null
 scale reader 2 >/dev/null; scale llm 1 >/dev/null; scale trip 1 >/dev/null
 check "the supervisor starts all 7 bots (2 readers, 2 preprocess, OCR, LLM, trip)" 'waitq "$M;print(Bot.objects.filter(state=\"running\").count())" 7 40'
 check "reader bots got shards 1/2 and 2/2" '[ "$(q "$M;print(\",\".join(sorted(Bot.objects.filter(stage=\"reader\").values_list(\"shard\",flat=True))))")" = "1/2,2/2" ]'
-check "every folder goes down the whole line (done or manual)" 'waitq "$M;print(IntakeFolder.objects.exclude(stage__in=(\"done\",\"manual\")).count())" 0 90'
-check "every image read by the OCR bot, with plate result and timing" '[ "$(q "$M;print(IntakeImage.objects.filter(stage=\"read\").exclude(read_by=\"ocr-acct\").count() + IntakeImage.objects.filter(stage=\"read\", duration_ms__isnull=True).count())")" = 0 ] && [ "$(q "$M;print(IntakeImage.objects.exclude(plate=\"\").exists())")" = True ]'
+check "every folder goes down the whole line (done, manual or discard)" 'waitq "$M;print(IntakeFolder.objects.exclude(stage__in=(\"done\",\"manual\",\"discard\")).count())" 0 90'
+check "every image read by the OCR bot, with plate result and timing" '[ "$(q "$M;print(IntakeImage.objects.filter(stage=\"read\").exclude(read_by=\"ocr-acct\").count() + IntakeImage.objects.filter(stage=\"read\", duration_ms__isnull=True).count())")" = 0 ] && [ "$(q "$M;print(IntakeImage.objects.exclude(plate_number=\"\").exists())")" = True ]'
 check "no image left in a line" '[ "$(q "$M;print(IntakeImage.objects.exclude(stage__in=(\"read\",\"skipped\")).count())")" = 0 ]'
 check "no image handled twice (preprocess counts = images)" '[ "$(q "$M;from django.db.models import Sum;print(Bot.objects.filter(stage=\"preprocess\").aggregate(n=Sum(\"processed\"))[\"n\"]==IntakeImage.objects.exclude(stage=\"skipped\").count())")" = True ]'
 NF=$(q "$M;print(IntakeFolder.objects.exclude(read_at=None).count())")
@@ -109,7 +114,7 @@ check "stage setting saved from the API" '[ "$(curl -s "${H[@]}" -X PATCH -d "{\
 check "invalid setting rejected" '[ "$(curl -s -o /dev/null -w %{http_code} "${H[@]}" -X PATCH -d "{\"batch_size\":0}" $URL/pipeline/ocr/settings/)" = 400 ]'
 curl -s "${H[@]}" -X PATCH -d '{"rate_limit":20}' $URL/bots/$OID/ >/dev/null
 cp -a "${F[7]}" "$SB/src/new_arrival"
-check "folder arriving later is found and processed" 'waitq "$M;print(IntakeFolder.objects.filter(name=\"new_arrival\",stage__in=(\"done\",\"manual\")).exists())" True 60'
+check "folder arriving later is found and processed" 'waitq "$M;print(IntakeFolder.objects.filter(name=\"new_arrival\",stage__in=(\"done\",\"manual\",\"discard\")).exists())" True 60'
 check "rate-limit change reached the running OCR bot" '[ "$(q "$M;print(BotEvent.objects.filter(bot__name=\"ocr-acct\",message__contains=\"Rate limit is now 20\").exists())")" = True ]'
 check "retry with nothing failed moves nothing" '[ "$(curl -s "${H[@]}" -X POST -d "{\"level\":\"image\"}" $URL/pipeline/retry/ | json "d[\"moved\"]")" = 0 ]'
 PID=$(q "$M;print(Bot.objects.get(name=\"ocr-acct\").pid)")
@@ -123,12 +128,12 @@ check "killed bot is restarted by the supervisor" '[ -n "$NEWPID" ] && [ "$NEWPI
 check "restart is counted" '[ "$(q "$M;print(Bot.objects.get(name=\"ocr-acct\").restarts)")" -ge 1 ]'
 REDO=$(basename "${F[0]}")
 (cd "$ROOT/web" && "$PY" manage.py reset_results --folder "$REDO" --yes) >/dev/null 2>&1
-check "reprocess: the folder is registered and processed again" 'waitq "$M;print(IntakeFolder.objects.filter(name=\"$REDO\",stage__in=(\"done\",\"manual\")).exists() and Folder.objects.filter(name=\"$REDO\").count()==1)" True 60'
+check "reprocess: the folder is registered and processed again" 'waitq "$M;print(IntakeFolder.objects.filter(name=\"$REDO\",stage__in=(\"done\",\"manual\",\"discard\")).exists() and Folder.objects.filter(name=\"$REDO\").count()==1)" True 60'
 
 echo "== preprocessing switched off"
 check "switch preprocessing off from the API" '[ "$(curl -s "${H[@]}" -X PATCH -d "{\"enabled\":false}" $URL/pipeline/preprocess/settings/ | json "d[\"settings\"][\"enabled\"]")" = False ]'
 cp -a "${F[8]}" "$SB/src/no_preprocess"
-check "a new folder skips preprocessing and is still processed" 'waitq "$M;print(IntakeFolder.objects.filter(name=\"no_preprocess\",stage__in=(\"done\",\"manual\")).exists())" True 60'
+check "a new folder skips preprocessing and is still processed" 'waitq "$M;print(IntakeFolder.objects.filter(name=\"no_preprocess\",stage__in=(\"done\",\"manual\",\"discard\")).exists())" True 60'
 check "its images never went through a preprocess bot" '[ "$(q "$M;print(IntakeImage.objects.filter(folder__name=\"no_preprocess\",cleaned_path=\"\").exclude(stage=\"skipped\").count()==IntakeImage.objects.filter(folder__name=\"no_preprocess\").exclude(stage=\"skipped\").count())")" = True ]'
 curl -s "${H[@]}" -X PATCH -d '{"enabled":true}' $URL/pipeline/preprocess/settings/ >/dev/null
 

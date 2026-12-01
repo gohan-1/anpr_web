@@ -59,6 +59,19 @@ class BridgeTests(TestCase):
         self.assertEqual(set(IntakeFolder.objects.values_list("sent_to", flat=True)), {"anpr.ocr"})
 
     @KAFKA_OCR
+    def test_retry_sends_the_folder_to_the_ocr_topic_again(self):
+        folder = make_folder("again", images=2)
+        with Captured() as c:
+            kafka_bridge.publish_ready_for_ocr()                              # first time through
+            IntakeImage.objects.filter(folder=folder).update(stage="read")
+            one = IntakeImage.objects.filter(folder=folder).first()
+            IntakeImage.objects.filter(pk=one.pk).update(stage="failed", failed_in="ocr")
+            IntakeFolder.objects.filter(pk=folder.pk).update(stage="manual")
+            self.assertEqual(stage_queue.retry("image"), {"moved": 1, "folders_reopened": 1})
+        self.assertEqual([key for _, key, _ in c.sent], ["again", "again"])   # sent a second time
+        self.assertEqual(IntakeImage.objects.get(pk=one.pk).stage, "cleaned")
+
+    @KAFKA_OCR
     def test_a_folder_waits_until_preprocessing_is_done(self):
         folder = make_folder(stage="new")
         with Captured() as c:
@@ -114,6 +127,18 @@ class KafkaOcrBotTests(TestCase):
         self.handle({"intake_folder_id": folder.id})                          # Kafka sent it again
         self.assertEqual(IntakeFolder.objects.get().stage, routed)
         self.assertEqual(Bot.objects.get(pk=self.bot.bot_id).processed, 2)    # 2 images, read once
+
+    def test_a_restarted_bot_gives_back_what_its_previous_run_held(self):
+        # After `make restart` a bot comes back under the same name within seconds, so its old images
+        # look held by a live bot. It must free them at start, or the group waits 10 minutes for them.
+        folder = make_folder(images=2, stage="ocr_running")
+        IntakeImage.objects.update(taken_by=self.bot.name, taken_at=timezone.now(), attempts=1)
+        self.bot.should_stop = lambda: True                                   # start, then stop at once
+        with patch("bots.kafka_stage.kc"), patch.object(self.bot, "register"), patch.object(self.bot, "shutdown"):
+            self.bot.run()
+        self.assertEqual(set(IntakeImage.objects.values_list("stage", "taken_by")), {("cleaned", "")})
+        self.handle({"intake_folder_id": folder.id})                          # any bot can read them now
+        self.assertEqual(set(IntakeImage.objects.values_list("stage", flat=True)), {"read"})
 
     def test_images_a_dead_bot_was_holding_are_finished(self):
         folder = make_folder(images=2, stage="ocr_running")

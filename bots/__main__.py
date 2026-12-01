@@ -46,6 +46,9 @@ def main():
         bot = KafkaReaderBot(name)
     elif args.stage == "reader":
         bot = ReaderBot(name, args.shard)
+    elif args.stage == "llm" and stage_mode("llm") == "kafka":
+        from bots.kafka_llm import KafkaLlmBot                # reads the LLM service's answers
+        bot = KafkaLlmBot(name)
     elif stage_mode(args.stage) == "kafka":
         from bots.kafka_stage import KafkaStageBot           # e.g. OCR with ANPR_OCR_MODE=kafka
         bot = KafkaStageBot(name, args.stage)

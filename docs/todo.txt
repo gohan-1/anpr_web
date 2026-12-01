@@ -1,0 +1,1 @@
+A. The camera system publishes the message. Whatever writes a vehicle folder sends one message to anpr.folders when it finishes. The message format already exists (folder_id, folder, accuracy, optional images), so nothing changes on our side and the producer is switched off. This is the only option with no scanning at all, and it needs the upstream team.

@@ -81,6 +81,8 @@ def finish_folder(folder: IntakeFolder, cfg: dict) -> bool:
     """Routes the folder and saves its result, exactly once (False if another bot already did)."""
     images = list(folder.images.all())
     to, reason, best = decide(images, cfg, folder.name)
+    if to == "needs_llm" and not stage_queue.is_enabled("llm"):     # LLM switched off: a person looks at it
+        to, reason = stage_queue.LLM_OFF_GOES_TO, f"{stage_queue.LLM_OFF_REASON}. {reason}"
     with transaction.atomic():
         if not stage_queue.route_folder(folder, to, reason):
             logger.debug("decide folder=%s: another bot already routed it, nothing saved", folder.name)
@@ -91,6 +93,9 @@ def finish_folder(folder: IntakeFolder, cfg: dict) -> bool:
             confidence=best.confidence if best else None, read_at=timezone.now(),
             ocr_route=stage_queue.OCR_ROUTES.get(to, ""))
         save_result(folder, images, reason, discarded=to == "discard")
+    if to == "needs_llm":                # LLM in Kafka mode: ask now (does nothing in PostgreSQL mode)
+        from .kafka_bridge import publish_llm_safely
+        publish_llm_safely([folder.id])
     return True
 
 
