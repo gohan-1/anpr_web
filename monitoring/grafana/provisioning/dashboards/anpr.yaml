@@ -1,0 +1,10 @@
+# Grafana loads every dashboard file in monitoring/grafana/dashboards/ (and reloads it when the file changes).
+apiVersion: 1
+providers:
+  - name: anpr
+    folder: ANPR
+    type: file
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

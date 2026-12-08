@@ -87,6 +87,13 @@ if DEBUG_TOOLBAR:
                       'debug_toolbar.middleware.DebugToolbarMiddleware')
     INTERNAL_IPS = ["127.0.0.1"]             # the toolbar only shows for requests from this machine
 
+# gunicorn (Docker) does not serve /static/ itself, as runserver does. WhiteNoise serves the admin's and
+# Swagger UI's files straight from the installed packages (no collectstatic step). Only if it is installed.
+if importlib.util.find_spec("whitenoise") is not None:
+    MIDDLEWARE.insert(MIDDLEWARE.index('django.middleware.security.SecurityMiddleware') + 1,
+                      'whitenoise.middleware.WhiteNoiseMiddleware')
+    WHITENOISE_USE_FINDERS = True
+
 ROOT_URLCONF = 'anpr_web.urls'
 
 TEMPLATES = [

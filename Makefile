@@ -33,6 +33,7 @@ REPORT_ARGS = --since $(or $(SINCE),24h) $(if $(BOT),--bot $(BOT))
         docker-housekeep docker-migrate docker-superuser docker-manage docker-shell docker-psql \
         docker-report docker-reprocess docker-reset docker-local-up docker-local-down docker-local-scale \
         kafka-up kafka-down kafka-check kafka-publish kafka-producer kafka-lag kafka-failed llm-mock docs docs-reference \
+        monitoring-up monitoring-down monitoring-logs \
         k8s-up k8s-status k8s-logs k8s-scale k8s-restart k8s-auto k8s-auto-off k8s-down k8s-delete load-again \
         start-% stop-% restart-% logs-%
 
@@ -229,6 +230,20 @@ load-again:  ## Process N folders again to test (default 20): make load-again N=
 	 cd $(ROOT)/web && $(PY) manage.py reset_results --yes $$(printf -- '--folder %s ' $$names) && \
 	 cd $(ROOT) && $(PY) scripts/publish_folders.py --forget $$names
 	@echo "The producer sends them within 30 s. Watch: make k8s-status (Kubernetes) or the Pipeline page."
+
+##@ Monitoring (Loki + Alloy + Grafana: the logs of every container in one place)
+MONITORING := loki alloy grafana
+monitoring-up:  ## Start the monitoring containers. Grafana: http://127.0.0.1:3000 (admin / admin)
+	cd $(ROOT) && docker compose --profile monitoring up -d $(MONITORING)
+	@echo
+	@echo "Grafana: http://127.0.0.1:3000   login admin / admin   ->  Explore  ->  {service=\"bot-ocr\"}"
+
+monitoring-down:  ## Stop the monitoring containers (the stored logs are kept)
+	cd $(ROOT) && docker compose --profile monitoring stop $(MONITORING)
+	cd $(ROOT) && docker compose --profile monitoring rm -f $(MONITORING)
+
+monitoring-logs:  ## Follow the monitoring containers' own output (when something does not show up)
+	cd $(ROOT) && docker compose --profile monitoring logs -f --tail 30 $(MONITORING)
 
 ##@ Kafka (reader bots listen to Kafka when ANPR_READER_MODE=kafka)
 kafka-up:  ## Start only Kafka + Kafka UI (for development; docker-up starts them too). UI: http://127.0.0.1:8081

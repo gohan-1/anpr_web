@@ -41,7 +41,9 @@ services:
 
   django-api:
     image: anpr-app:latest
-    command: python web/manage.py runserver 0.0.0.0:8000
+    # gunicorn = the web server for real use (runserver is for development only).
+    # --chdir web: the Django project (anpr_web/wsgi.py) lives in web/. 3 processes x 4 threads answer requests.
+    command: gunicorn anpr_web.wsgi:application --chdir web --bind 0.0.0.0:8000 --workers 3 --threads 4 --timeout 60 --access-logfile - --error-logfile -
     env_file:
       - envs/.env.docker
     volumes:
@@ -248,7 +250,54 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # ---------------------------------------------------------------- monitoring (make monitoring-up)
+  # Optional: start with `docker compose --profile monitoring up -d loki alloy grafana`.
+  loki:                                   # stores the logs of every container (14 days)
+    image: grafana/loki:3.3.2
+    profiles: ["monitoring"]
+    command: -config.file=/etc/loki/config.yaml
+    volumes:
+      - ./monitoring/loki-config.yaml:/etc/loki/config.yaml:ro
+      - lokidata:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    restart: unless-stopped
+
+  alloy:                                  # reads the containers' output and sends it to Loki
+    image: grafana/alloy:v1.5.1
+    profiles: ["monitoring"]
+    command: run --server.http.listen-addr=0.0.0.0:12345 --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    volumes:
+      - ./monitoring/alloy-config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro     # to find the containers and read their output
+      - ./logs:/anpr-logs:ro                             # the log files of the Kubernetes pods
+      - alloydata:/var/lib/alloy/data                    # remembers how far it has read
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+  grafana:                                # the page to search logs (later: dashboards and alerts)
+    image: grafana/grafana:11.4.0
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}   # set GRAFANA_PASSWORD before real use
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - loki
+    restart: unless-stopped
+
 volumes:
+  lokidata:
+  alloydata:
+  grafanadata:
   pgdata:
   prefectdata:
   kafkadata:

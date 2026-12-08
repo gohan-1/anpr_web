@@ -20,7 +20,11 @@ spec:
       initialDelaySeconds: 30
       periodSeconds: 10
       timeoutSeconds: 5
-      failureThreshold: 3
+      failureThreshold: 3  
       httpGet:
         path: /health
         port: 9876
+  volumes:
+  - name: nginx-config
+    configMap:
+      name: nginx-config

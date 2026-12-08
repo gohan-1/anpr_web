@@ -1,0 +1,77 @@
+// Alloy: reads what every container of the `anpr` compose project prints and sends it to Loki.
+// Labels on each line:  service (bot-ocr, django-api, ...), container (anpr-bot-ocr-1, ...), level (INFO, ERROR, ...)
+
+discovery.docker "anpr" {
+  host = "unix:///var/run/docker.sock"
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=anpr"]
+  }
+}
+
+discovery.relabel "anpr" {
+  targets = []
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "anpr" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.anpr.targets
+  relabel_rules = discovery.relabel.anpr.rules
+  forward_to    = [loki.process.anpr.receiver]
+}
+
+// The Kubernetes OCR pods are not Docker containers of the project, so the block above does not see them.
+// They write their log file into ./logs (the project folder is mounted in the pod): read those files.
+//   file  logs/ocr-bot-ocr-<pod>.log   ->   service="bot-ocr", container="ocr-bot-ocr-<pod>", runs_in="kubernetes"
+local.file_match "k8s_ocr" {
+  path_targets = [{
+    __path__ = "/anpr-logs/ocr-bot-ocr-*.log",
+    service  = "bot-ocr",
+    runs_in  = "kubernetes",
+  }]
+}
+
+loki.source.file "k8s_ocr" {
+  targets    = local.file_match.k8s_ocr.targets
+  forward_to = [loki.process.k8s_files.receiver]
+}
+
+loki.process "k8s_files" {
+  stage.regex {
+    source     = "filename"
+    expression = "/(?P<container>[^/]+)\\.log$"
+  }
+  stage.labels {
+    values = { container = "" }
+  }
+  stage.label_drop {
+    values = ["filename"]
+  }
+  forward_to = [loki.process.anpr.receiver]
+}
+
+// The app's lines look like:  2026-12-07 11:00:38,503 INFO    bots.runner register:83: message
+loki.process "anpr" {
+  stage.regex {
+    expression = "^\\S+ \\S+ (?P<level>DEBUG|INFO|WARNING|ERROR|CRITICAL)\\s"
+  }
+  stage.labels {
+    values = { level = "" }
+  }
+  forward_to = [loki.write.loki.receiver]
+}
+
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

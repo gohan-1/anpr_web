@@ -36,3 +36,9 @@ kubectl get pods -n keda                # wait for: Running
 kubectl apply -f k8s/scale.yaml
 kubectl get scaledobject                # READY must be True
 kubectl get hpa                         # shows waiting messages and current bots
+
+kubectl delete -f k8s/scale.yaml        # stop automatic scaling
+kubectl delete -f k8s/ocr-bot.yaml      # stop the Kubernetes OCR bots
+docker start anpr-bot-ocr-1             # the Docker OCR bot again
+kind delete cluster --name anpr         # remove the whole cluster
+
