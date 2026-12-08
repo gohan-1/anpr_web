@@ -1,0 +1,38 @@
+kind create cluster --name anpr --config k8s/kind-cluster.yaml
+docker network connect anpr_default anpr-control-plane
+kubectl get nodes                       # wait for: Ready
+
+
+kind load docker-image anpr-app:latest --name anpr
+
+ docker exec -it anpr-control-plane crictl images | grep anpr-app
+kubectl create secret generic anpr-env --from-env-file=.env
+kubectl create secret generic anpr-ocr-secret --from-env-file=envs/.env.ocr
+kubectl apply -f k8s/ocr-configmap.yaml
+
+# 3. passwords and settings
+kubectl create secret generic anpr-env --from-env-file=.env
+kubectl create secret generic anpr-ocr-secret --from-env-file=envs/.env.ocr
+kubectl apply -f k8s/ocr-configmap.yaml
+
+# 4. stop the Docker OCR bot, start the Kubernetes one
+docker stop anpr-bot-ocr-1
+kubectl apply -f k8s/ocr-bot.yaml
+
+kubectl get pods -l app=bot-ocr         # is it Running?
+kubectl logs -f deployment/bot-ocr      # what the bot says (Ctrl+C to leave)
+kubectl describe pod -l app=bot-ocr     # why a pod does not start
+
+
+Scale automatically (KEDA)
+
+
+
+# install KEDA once
+kubectl apply --server-side -f https://github.com/kedacore/keda/releases/download/v2.17.0/keda-2.17.0.yaml
+kubectl get pods -n keda                # wait for: Running
+
+# apply your rules
+kubectl apply -f k8s/scale.yaml
+kubectl get scaledobject                # READY must be True
+kubectl get hpa                         # shows waiting messages and current bots

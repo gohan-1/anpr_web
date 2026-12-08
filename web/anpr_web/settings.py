@@ -14,6 +14,9 @@ sys.path.insert(0, str(PROJECT_ROOT))  # lets Django import the pipeline package
 if sys.argv[1:2] == ["test"]:
     os.environ.setdefault("ANPR_USE_PREFECT", "0")
     os.environ.setdefault("ANPR_READER_MODE", "scan")
+    os.environ.setdefault("ANPR_LLM_MODE", "postgres")
+    os.environ.setdefault("ANPR_MANUAL_MODE", "postgres")
+    os.environ.setdefault("ANPR_TRIP_PUBLISH", "0")
 
 # ---- Environment (local / staging / production): see anpr_web/env.py --------------
 # Settings come from envs/.env.<environment> (e.g. envs/.env.staging). For local, the

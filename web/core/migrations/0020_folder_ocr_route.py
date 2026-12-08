@@ -12,7 +12,7 @@ def fill_from_what_is_known(apps, schema_editor):
     decided.filter(stage__in=("needs_llm", "llm_running")).update(ocr_route="llm")
     decided.filter(route_reason__startswith="Best read", route_reason__contains=", below ").exclude(
         stage="discard").update(ocr_route="llm")                      # the old rule's "to the LLM" reason
-    decided.filter(route_reason__contains=", between 0.64").update(ocr_route="llm")
+    decided.filter(route_reason__contains=", between 0.79").update(ocr_route="llm")
     decided.filter(stage__in=("needs_trip", "trip_running", "done"), ocr_route="").update(ocr_route="trip")
     decided.filter(stage="manual", ocr_route="").update(ocr_route="manual")
 

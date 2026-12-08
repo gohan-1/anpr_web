@@ -89,7 +89,7 @@ export default function Flow() {
         <StageDetail key={current.stage} stage={current} speed={speedOf(current)} botSpeeds={speeds.bots}
                      limit={limits[current.stage]} live={live.data} history={history.data}
                      folderTotal={Object.values(data.folders).reduce((a, b) => a + b, 0)} />
-        <Feed live={live.data} sure={stages.ocr.settings?.trip_if_confidence_at_least ?? 0.85} />
+        <Feed live={live.data} sure={stages.ocr.settings?.trip_if_confidence_at_least} />
       </div>
     </>
   );

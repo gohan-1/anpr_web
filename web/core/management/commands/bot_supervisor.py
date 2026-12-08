@@ -19,6 +19,7 @@ This "compare what we want with what is, then fix the difference" loop is called
 reconciliation. Kubernetes works exactly the same way, which makes it easy to move later.
 """
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -34,6 +35,7 @@ from core.safety import add_yes_option, confirm_environment, require_writable
 from pipeline.config import load_config, reader_mode
 
 PROJECT_ROOT = str(settings.PROJECT_ROOT)        # where "python -m bots" must run
+HOST = socket.gethostname()
 MAX_RESTARTS = 5                 # crashes within RESTART_WINDOW before we give up
 RESTART_WINDOW = timedelta(minutes=10)
 
@@ -85,6 +87,12 @@ class Command(BaseCommand):
                         self.stdout.write(f"Sent {sent} folder(s) to the OCR topic")
                     if asked := housekeeping.ask_llm():
                         self.stdout.write(f"Asked the LLM about {asked} folder(s)")
+                    opened, announced = housekeeping.open_manual_entries()
+                    if opened or announced:
+                        self.stdout.write(f"Manual review: {opened} new row(s), {announced} message(s) sent")
+                    opened, announced = housekeeping.open_trips()
+                    if opened or announced:
+                        self.stdout.write(f"Trips: {opened} new row(s), {announced} message(s) sent")
                 time.sleep(opts["interval"])
         except KeyboardInterrupt:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a second stop signal must not cut this short
@@ -100,7 +108,9 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------ the core loop
     def reconcile(self):
         now = timezone.now()
-        bots = {b.id: b for b in Bot.objects.all()}
+        # Rows made by containers (make docker-local-up on this same database) are not ours to start:
+        # the containers are gone now, and the housekeeper removes their rows on Docker's next turn.
+        bots = {b.id: b for b in Bot.objects.all() if not housekeeping.is_container_bot(b) or b.host == HOST}
 
         # Reader bots split the folders on disk: with 3 of them they get 1/3, 2/3 and 3/3.
         # When you add or remove one, the numbers change, and running readers restart with theirs.
@@ -159,7 +169,7 @@ class Command(BaseCommand):
             self.start(bot)
 
         # Processes whose bot row disappeared (deleted in the admin, say)
-        for bot_id in [i for i in self.procs if i not in bots]:
+        for bot_id in [i for i in self.procs if i not in bots]:      # (never a container's bot: we start none)
             self.procs.pop(bot_id).terminate()
 
     # ------------------------------------------------------------------ helpers

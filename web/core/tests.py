@@ -251,7 +251,7 @@ class PipelineHistoryTests(APITestCase):
         data = self.client.get("/api/pipeline/routes/?route=llm").json()
         self.assertEqual(data["counts"], {"trip": 1, "llm": 2, "manual": 0, "discard": 1})
         self.assertEqual({f["name"]: f["stage"] for f in data["results"]}, {"car_1": "done", "car_2": "needs_llm"})
-        self.assertEqual(data["limits"], {"trip": 0.95, "llm": 0.64, "manual": 0.4})
+        self.assertEqual(data["limits"], {"trip": 0.95, "llm": 0.79, "manual": 0.4})
         self.assertEqual(self.client.get("/api/pipeline/routes/?route=llm&q=872").json()["count"], 1)
         self.assertEqual(self.client.get("/api/pipeline/routes/").json()["route"], "trip")
         self.assertEqual(self.client.get("/api/pipeline/routes/?route=x").status_code, 400)

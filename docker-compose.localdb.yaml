@@ -1,0 +1,243 @@
+# Runs the containers against the PostgreSQL installed on THIS machine (the database `make start` uses),
+# instead of Docker's own database:   make docker-local-up / make docker-local-down
+#
+# Only ONE side may run at a time: `make stop` before docker-local-up, docker-local-down before `make start`.
+#
+# What this file changes, compared with docker-compose.yaml:
+#   * settings come from .env (your local ones: database name, user, password, the Kafka modes), not envs/.env.docker
+#   * the database is reached through the small `localdb` forwarder (scripts/tcp_forward.py), so PostgreSQL's
+#     own configuration stays untouched
+#   * the whole project folder is mounted at the SAME path as on this machine. Folder paths stored in the
+#     database (/home/you/.../data/...) are then valid in the containers too, and code changes need no rebuild
+#     (only a restart). Docker's own postgres container is not started.
+#
+# LOCALDB_BIND: the address of Docker's default bridge on this machine (docker network inspect bridge).
+
+services:
+  localdb:
+    image: anpr-app:latest
+    network_mode: host
+    restart: unless-stopped
+    command: python scripts/tcp_forward.py ${LOCALDB_BIND:-172.17.0.1}:${LOCALDB_PORT:-15432} 127.0.0.1:${POSTGRES_PORT:-5432}
+    working_dir: ${PWD}
+    volumes:
+    - ${PWD}:${PWD}:ro
+    stop_grace_period: 3s
+  migrate:
+    env_file: !override
+    - .env
+    environment:
+      POSTGRES_HOST: host.docker.internal
+      POSTGRES_PORT: ${LOCALDB_PORT:-15432}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ANPR_BOTS_MANAGED_BY: docker
+      ANPR_ENV: local
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,django-api
+      PREFECT_API_URL: http://prefect:4200/api
+    working_dir: ${PWD}
+    volumes: !override
+    - ${PWD}:${PWD}
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on: !override
+      localdb:
+        condition: service_started
+  django-api:
+    env_file: !override
+    - .env
+    environment:
+      POSTGRES_HOST: host.docker.internal
+      POSTGRES_PORT: ${LOCALDB_PORT:-15432}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ANPR_BOTS_MANAGED_BY: docker
+      ANPR_ENV: local
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,django-api
+      PREFECT_API_URL: http://prefect:4200/api
+    working_dir: ${PWD}
+    volumes: !override
+    - ${PWD}:${PWD}
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+      localdb:
+        condition: service_started
+  housekeeper:
+    env_file: !override
+    - .env
+    environment:
+      POSTGRES_HOST: host.docker.internal
+      POSTGRES_PORT: ${LOCALDB_PORT:-15432}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ANPR_BOTS_MANAGED_BY: docker
+      ANPR_ENV: local
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,django-api
+      PREFECT_API_URL: http://prefect:4200/api
+    working_dir: ${PWD}
+    volumes: !override
+    - ${PWD}:${PWD}
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+      localdb:
+        condition: service_started
+  producer:
+    env_file: !override
+    - .env
+    environment:
+      POSTGRES_HOST: host.docker.internal
+      POSTGRES_PORT: ${LOCALDB_PORT:-15432}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ANPR_BOTS_MANAGED_BY: docker
+      ANPR_ENV: local
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,django-api
+      PREFECT_API_URL: http://prefect:4200/api
+      ANPR_PRODUCER_STATE: ${PWD}/.run/kafka_producer_sent.txt
+    working_dir: ${PWD}
+    volumes: !override
+    - ${PWD}:${PWD}
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+      localdb:
+        condition: service_started
+  bot-reader:
+    env_file: !override
+    - .env
+    environment:
+      POSTGRES_HOST: host.docker.internal
+      POSTGRES_PORT: ${LOCALDB_PORT:-15432}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ANPR_BOTS_MANAGED_BY: docker
+      ANPR_ENV: local
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,django-api
+      PREFECT_API_URL: http://prefect:4200/api
+    working_dir: ${PWD}
+    volumes: !override
+    - ${PWD}:${PWD}
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+      localdb:
+        condition: service_started
+  bot-preprocess:
+    env_file: !override
+    - .env
+    environment:
+      POSTGRES_HOST: host.docker.internal
+      POSTGRES_PORT: ${LOCALDB_PORT:-15432}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ANPR_BOTS_MANAGED_BY: docker
+      ANPR_ENV: local
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,django-api
+      PREFECT_API_URL: http://prefect:4200/api
+    working_dir: ${PWD}
+    volumes: !override
+    - ${PWD}:${PWD}
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+      localdb:
+        condition: service_started
+  bot-ocr:
+    env_file: !override
+    - .env
+    - envs/.env.ocr
+    environment:
+      POSTGRES_HOST: host.docker.internal
+      POSTGRES_PORT: ${LOCALDB_PORT:-15432}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ANPR_BOTS_MANAGED_BY: docker
+      ANPR_ENV: local
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,django-api
+      PREFECT_API_URL: http://prefect:4200/api
+    working_dir: ${PWD}
+    volumes: !override
+    - ${PWD}:${PWD}
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+      localdb:
+        condition: service_started
+  bot-llm:
+    env_file: !override
+    - .env
+    environment:
+      POSTGRES_HOST: host.docker.internal
+      POSTGRES_PORT: ${LOCALDB_PORT:-15432}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ANPR_BOTS_MANAGED_BY: docker
+      ANPR_ENV: local
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,django-api
+      PREFECT_API_URL: http://prefect:4200/api
+    working_dir: ${PWD}
+    volumes: !override
+    - ${PWD}:${PWD}
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+      localdb:
+        condition: service_started
+  bot-trip:
+    env_file: !override
+    - .env
+    environment:
+      POSTGRES_HOST: host.docker.internal
+      POSTGRES_PORT: ${LOCALDB_PORT:-15432}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ANPR_BOTS_MANAGED_BY: docker
+      ANPR_ENV: local
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,django-api
+      PREFECT_API_URL: http://prefect:4200/api
+    working_dir: ${PWD}
+    volumes: !override
+    - ${PWD}:${PWD}
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+      localdb:
+        condition: service_started
+  llm-mock:
+    env_file: !override
+    - .env
+    environment:
+      POSTGRES_HOST: host.docker.internal
+      POSTGRES_PORT: ${LOCALDB_PORT:-15432}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ANPR_BOTS_MANAGED_BY: docker
+      ANPR_ENV: local
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,django-api
+      PREFECT_API_URL: http://prefect:4200/api
+    working_dir: ${PWD}
+    volumes: !override
+    - ${PWD}:${PWD}
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    depends_on: !override
+      kafka:
+        condition: service_healthy
+      localdb:
+        condition: service_started

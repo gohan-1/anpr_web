@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 
 
 
@@ -360,6 +361,80 @@ class LlmCall(models.Model):
 
     def __str__(self):
         return f"{self.request_id} {'ok' if self.ok else 'no answer' if not self.answered_at else 'failed'}"
+
+
+class ManualEntry(models.Model):
+    """One visit of a folder to manual review. The row is created when the folder ARRIVES in manual,
+    with what OCR and the LLM had read at that moment. The person's decision is filled in later:
+    an empty action means nobody decided yet. A folder that comes to manual again gets a second row."""
+    class Action(models.TextChoices):
+        APPROVE = "approve", "Approved the plate shown"
+        CORRECT = "correct", "Typed the correct plate"
+        REJECT = "reject", "No readable plate"
+
+    folder = models.ForeignKey(IntakeFolder, on_delete=models.CASCADE, related_name="manual_entries")
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)   # when the folder arrived in manual
+    came_from = models.CharField(max_length=255, blank=True)        # why it is in manual (the folder's route reason)
+    # the person's decision: all empty until somebody decides
+    action = models.CharField(max_length=8, choices=Action.choices, blank=True, db_index=True)
+    plate_number = models.CharField(max_length=32, blank=True, db_index=True)   # stays empty for "reject"
+    plate_code = models.CharField(max_length=32, blank=True)
+    plate_city = models.CharField(max_length=32, blank=True)
+    entered_by = models.CharField(max_length=150, blank=True)       # the login name of the person
+    entered_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # what the machines had read, when the folder arrived in manual
+    ocr_plate_number = models.CharField(max_length=32, blank=True)
+    ocr_plate_code = models.CharField(max_length=32, blank=True)
+    ocr_plate_city = models.CharField(max_length=32, blank=True)
+    ocr_confidence = models.FloatField(null=True, blank=True)
+    llm_plate_number = models.CharField(max_length=32, blank=True)
+    llm_plate_code = models.CharField(max_length=32, blank=True)
+    llm_plate_city = models.CharField(max_length=32, blank=True)
+    llm_confidence = models.FloatField(null=True, blank=True)
+    # Kafka: the row is saved first, then sent. Empty sent_at = not sent yet (the housekeeper sends it)
+    sent_to = models.CharField(max_length=100, blank=True)          # the topic it was sent to
+    sent_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [            # a folder waits for a person at most once at a time
+            models.UniqueConstraint(fields=["folder"], condition=models.Q(action=""),
+                                    name="one_open_manual_entry_per_folder")]
+
+    def __str__(self):
+        if not self.action:
+            return f"{self.folder_id} waiting for a person"
+        return f"{self.folder_id} {self.action} {self.plate_number or '-'} by {self.entered_by or '?'}"
+
+
+class Trip(models.Model):
+    """The trip data of one folder: the plate that was finally decided, where that plate came from,
+    and whether the folder is low or high accuracy. The row is created when the folder ARRIVES at
+    trip creation (stage needs_trip), then sent to the trip topic. One row per folder."""
+    class Source(models.TextChoices):
+        OCR = "ocr", "OCR was sure"
+        LLM = "llm", "The LLM decided"
+        MANUAL = "manual", "A person decided"
+
+    folder = models.OneToOneField(IntakeFolder, on_delete=models.CASCADE, related_name="trip")
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)   # when the folder arrived at trip creation
+    accuracy = models.CharField(max_length=4, choices=IntakeFolder.Accuracy.choices, db_index=True)   # low / high
+    # the plate the trip is created with
+    plate_number = models.CharField(max_length=32, blank=True, db_index=True)
+    plate_code = models.CharField(max_length=32, blank=True)
+    plate_city = models.CharField(max_length=32, blank=True)
+    confidence = models.FloatField(null=True, blank=True)           # of that plate; empty when a person decided
+    plate_source = models.CharField(max_length=6, choices=Source.choices, db_index=True)
+    came_from = models.CharField(max_length=255, blank=True)        # why it went to trip (the folder's route reason)
+    # Kafka: the row is saved first, then sent. Empty sent_at = not sent yet (the housekeeper sends it)
+    sent_to = models.CharField(max_length=100, blank=True)          # the topic it was sent to
+    sent_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.folder_id} {self.plate_number or '-'} ({self.plate_source}, {self.accuracy} accuracy)"
 
 
 class OcrCall(models.Model):

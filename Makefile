@@ -18,6 +18,9 @@ export VENV FRONTEND
 DOCKER_API_PORT ?= 8000
 # PREFECT=1 adds the optional Prefect server (only useful with pipeline.use_prefect: true)
 COMPOSE  := cd $(ROOT) && ANPR_API_PORT=$(DOCKER_API_PORT) docker compose $(if $(PREFECT),--profile prefect)
+# The same containers, but on this machine's own PostgreSQL (docker-compose.localdb.yaml explains how)
+COMPOSE_LOCAL := cd $(ROOT) && ANPR_API_PORT=$(DOCKER_API_PORT) docker compose -f docker-compose.yaml -f docker-compose.localdb.yaml $(if $(MOCK),--profile llm-mock)
+LOCAL_SERVICES := localdb migrate django-api housekeeper frontend producer bot-reader bot-preprocess bot-ocr bot-llm bot-trip kafka kafka-ui
 DMANAGE  := $(COMPOSE) exec django-api python web/manage.py
 DMANAGE_IT := $(COMPOSE) exec -it django-api python web/manage.py
 
@@ -28,9 +31,16 @@ REPORT_ARGS = --since $(or $(SINCE),24h) $(if $(BOT),--bot $(BOT))
         report report-files reset reprocess api-docs test test-unit test-e2e check prune-prefect \
         docker-up docker-down docker-restart docker-rebuild docker-ps docker-logs docker-scale docker-bots \
         docker-housekeep docker-migrate docker-superuser docker-manage docker-shell docker-psql \
-        docker-report docker-reprocess docker-reset \
-        kafka-up kafka-down kafka-check kafka-publish kafka-producer kafka-lag kafka-failed llm-mock docs \
+        docker-report docker-reprocess docker-reset docker-local-up docker-local-down docker-local-scale \
+        kafka-up kafka-down kafka-check kafka-publish kafka-producer kafka-lag kafka-failed llm-mock docs docs-reference \
+        k8s-up k8s-status k8s-logs k8s-scale k8s-restart k8s-auto k8s-auto-off k8s-down k8s-delete load-again \
         start-% stop-% restart-% logs-%
+
+# Kubernetes (kind): only the OCR bots run there; Kafka, the database and the rest stay in Docker (docker-local-up)
+K8S_CLUSTER  ?= anpr
+K8S_NODE     := $(K8S_CLUSTER)-control-plane
+KUBECTL      := kubectl --context kind-$(K8S_CLUSTER)
+KEDA_VERSION ?= 2.21.1
 
 help:  ## Show this list
 	@echo "ANPR commands (run from $(ROOT)):"
@@ -105,6 +115,22 @@ docker-up:  ## Build and start everything in containers (1 bot per stage). PREFE
 	@$(if $(PREFECT),echo "Prefect: http://127.0.0.1:4200",true)
 	@echo "Add bots:  make docker-scale STAGE=ocr N=3"
 
+docker-local-up:  ## Containers on the LOCAL database (the one make start uses). Run make stop first. MOCK=1 adds the mock LLM
+	@! $(SERVICES) status 2>/dev/null | grep -Eq '^ +(web|supervisor|producer) +running' || { echo "The local pipeline is running: run 'make stop' first (only one side at a time)."; exit 2; }
+	@mkdir -p $(ROOT)/logs $(ROOT)/.run
+	$(COMPOSE_LOCAL) up -d --build $(LOCAL_SERVICES) $(if $(MOCK),llm-mock)
+	@echo
+	@echo "Web app: http://127.0.0.1:8080   API: http://127.0.0.1:8000/api/   (your local database, your normal login)"
+	@echo "Scale:   make docker-local-scale STAGE=ocr N=3      Stop: make docker-local-down"
+
+docker-local-down:  ## Stop the containers that use the local database (then make start works again)
+	$(COMPOSE_LOCAL) --profile llm-mock stop $(LOCAL_SERVICES) llm-mock
+	$(COMPOSE_LOCAL) --profile llm-mock rm -f $(LOCAL_SERVICES) llm-mock
+
+docker-local-scale:  ## Bots of one stage on the local database: make docker-local-scale STAGE=ocr N=3
+	@test -n "$(STAGE)" -a -n "$(N)" || { echo "Usage: make docker-local-scale STAGE=ocr N=3"; exit 2; }
+	$(COMPOSE_LOCAL) up -d --no-recreate --no-deps --scale bot-$(STAGE)=$(N) bot-$(STAGE)
+
 docker-down:  ## Stop and remove the containers, Prefect too (the database volume is kept)
 	cd $(ROOT) && docker compose --profile prefect down
 
@@ -144,6 +170,65 @@ docker-shell:  ## Django shell inside Docker
 
 docker-psql:  ## psql into the Docker database
 	$(COMPOSE) exec -it postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+
+##@ Run (Kubernetes: the OCR bots as pods; everything else stays in Docker, start it first with make docker-local-up)
+k8s-up:  ## Cluster (made if missing) + image + secrets + settings, then the OCR bot moves from Docker to Kubernetes
+	@docker ps --format '{{.Names}}' | grep -qx anpr-kafka-1 || { echo "Kafka is not running: run 'make docker-local-up' first."; exit 2; }
+	@kind get clusters 2>/dev/null | grep -qx $(K8S_CLUSTER) || kind create cluster --name $(K8S_CLUSTER) --config $(ROOT)/k8s/kind-cluster.yaml
+	@docker network connect anpr_default $(K8S_NODE) 2>/dev/null || true      # so pods find `kafka`
+	kind load docker-image anpr-app:latest --name $(K8S_CLUSTER)
+	@cd $(ROOT) && $(KUBECTL) create secret generic anpr-env --from-env-file=.env --dry-run=client -o yaml | $(KUBECTL) apply -f -
+	@cd $(ROOT) && $(KUBECTL) create secret generic anpr-ocr-secret --from-env-file=envs/.env.ocr --dry-run=client -o yaml | $(KUBECTL) apply -f -
+	$(KUBECTL) apply -f $(ROOT)/k8s/ocr-configmap.yaml
+	$(COMPOSE_LOCAL) stop bot-ocr                  # only Kubernetes bots read anpr.ocr from now on
+	$(KUBECTL) apply -f $(ROOT)/k8s/ocr-bot.yaml
+	$(KUBECTL) rollout status deployment/bot-ocr --timeout=120s
+	@echo
+	@echo "Look: make k8s-status   Logs: make k8s-logs   Scale: make k8s-scale N=3   Automatic: make k8s-auto"
+
+k8s-status:  ## The OCR pods, the automatic scaler (if on) and how many folders wait per partition
+	@$(KUBECTL) get pods -l app=bot-ocr -o wide
+	@echo
+	-@$(KUBECTL) get scaledobject,hpa 2>/dev/null || echo "Automatic scaling: off (make k8s-auto turns it on)"
+	@echo
+	@$(COMPOSE) exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group anpr-ocr 2>/dev/null \
+	  | awk 'NR>1 && $$3 ~ /^[0-9]+$$/ {lag+=$$6; print "  partition " $$3 ": " $$6 " waiting, bot " $$NF} END {print "  TOTAL waiting folders: " lag+0}'
+
+k8s-logs:  ## Follow the logs of all OCR pods (Ctrl+C to leave)
+	$(KUBECTL) logs -f -l app=bot-ocr --prefix --tail 30 --max-log-requests 10
+
+k8s-scale:  ## How many OCR pods, by hand: make k8s-scale N=3   (with make k8s-auto on, the scaler decides instead)
+	@test -n "$(N)" || { echo "Usage: make k8s-scale N=3"; exit 2; }
+	$(KUBECTL) scale deployment bot-ocr --replicas=$(N)
+	@$(KUBECTL) rollout status deployment/bot-ocr --timeout=120s
+
+k8s-restart:  ## Restart the OCR pods (after a code change or a change in k8s/ocr-configmap.yaml)
+	$(KUBECTL) apply -f $(ROOT)/k8s/ocr-configmap.yaml
+	$(KUBECTL) rollout restart deployment bot-ocr
+
+k8s-auto:  ## Automatic scaling on: installs KEDA (once) and applies k8s/scale.yaml
+	@$(KUBECTL) get namespace keda >/dev/null 2>&1 || $(KUBECTL) apply --server-side -f https://github.com/kedacore/keda/releases/download/v$(KEDA_VERSION)/keda-$(KEDA_VERSION).yaml
+	$(KUBECTL) -n keda rollout status deployment/keda-operator --timeout=180s
+	$(KUBECTL) apply -f $(ROOT)/k8s/scale.yaml
+	@echo "Watch it: make k8s-status   (or: kubectl get hpa -w)"
+
+k8s-auto-off:  ## Automatic scaling off (the pods that run now stay; then make k8s-scale N=… works again)
+	-$(KUBECTL) delete -f $(ROOT)/k8s/scale.yaml --ignore-not-found
+
+k8s-down:  ## OCR back to Docker: removes the scaler and the OCR pods, starts the Docker OCR bot (the cluster stays)
+	-@$(KUBECTL) delete -f $(ROOT)/k8s/scale.yaml --ignore-not-found 2>/dev/null
+	-$(KUBECTL) delete -f $(ROOT)/k8s/ocr-bot.yaml --ignore-not-found
+	$(COMPOSE_LOCAL) up -d --no-deps --no-recreate bot-ocr
+
+k8s-delete:  ## Remove the whole cluster (make k8s-down first, so the Docker OCR bot runs again)
+	kind delete cluster --name $(K8S_CLUSTER)
+
+load-again:  ## Process N folders again to test (default 20): make load-again N=100. With api.mock false these are REAL OCR API calls
+	@names=$$(ls $(ROOT)/data | head -n $(or $(N),20)); test -n "$$names" || { echo "No folders in $(ROOT)/data"; exit 2; }; \
+	 echo "Processing $$(echo $$names | wc -w) folder(s) again (about 10 images each)."; \
+	 cd $(ROOT)/web && $(PY) manage.py reset_results --yes $$(printf -- '--folder %s ' $$names) && \
+	 cd $(ROOT) && $(PY) scripts/publish_folders.py --forget $$names
+	@echo "The producer sends them within 30 s. Watch: make k8s-status (Kubernetes) or the Pipeline page."
 
 ##@ Kafka (reader bots listen to Kafka when ANPR_READER_MODE=kafka)
 kafka-up:  ## Start only Kafka + Kafka UI (for development; docker-up starts them too). UI: http://127.0.0.1:8081
@@ -227,6 +312,9 @@ prune-prefect:  ## Delete Prefect run history older than DAYS (default 30), e.g.
 
 docs:  ## Rebuild docs/ANPR-Guide.pdf from docs/GUIDE.md and docs/figures/ (needs Google Chrome)
 	cd $(ROOT) && $(PY) scripts/build_docs.py
+
+docs-reference:  ## Rebuild docs/ANPR-Pipeline-Reference.pdf from docs/PIPELINE_REFERENCE.md (needs Google Chrome)
+	cd $(ROOT) && $(PY) scripts/build_reference.py
 
 api-docs:  ## Regenerate docs/api/: openapi.yaml + Postman collection (tested against a sandbox)
 	cd $(ROOT)/web && ANPR_DB_ENGINE=sqlite $(PY) manage.py spectacular --validate --fail-on-warn --file $(ROOT)/docs/api/openapi.yaml

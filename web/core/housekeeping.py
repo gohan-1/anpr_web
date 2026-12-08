@@ -65,6 +65,19 @@ def assign_reader_shards(stale_seconds: int) -> int:
     return changed
 
 
+def is_container_bot(bot) -> bool:
+    """Was this bot row made by a container? A container names its bot "<stage>-<container id>",
+    and the container id is also its host name. A bot of the supervisor has a name somebody chose
+    (ocr-1) and this machine as its host. Needed when Docker and `make start` take turns on ONE
+    database (make docker-local-up): each side must leave the other side's bots alone."""
+    return bool(bot.host) and bot.name == f"{bot.stage}-{bot.host}"[:50]
+
+
+def is_supervisor_bot(bot) -> bool:
+    """A bot that has run under the supervisor on some machine (never a container's bot)."""
+    return bool(bot.host) and not is_container_bot(bot)
+
+
 def remove_dead_bots(after_minutes: float, stopped_after_seconds: float = 60) -> list[str]:
     """Docker mode: a scaled-down or replaced container leaves its row behind. Removed:
       * a container that STOPPED CLEANLY (state stopped while still switched on: a paused bot is
@@ -78,12 +91,14 @@ def remove_dead_bots(after_minutes: float, stopped_after_seconds: float = 60) ->
             | Bot.objects.filter(last_heartbeat=None, created_at__lt=cutoff)
             | Bot.objects.filter(state=Bot.State.STOPPED, desired_running=True,
                                  last_heartbeat__lt=now - timedelta(seconds=stopped_after_seconds)))
-    rows = list(dead.values_list("name", "stage"))
-    for name, stage in rows:              # what it held goes back to the line now, not after
-        if stage in STAGES:               # stuck_after_minutes (a recreated container has a new name)
-            stage_queue.reclaim(stage, name, stage_queue.settings_of(stage)["max_attempts"])
-    dead.delete()
-    return [name for name, _ in rows]
+    # The supervisor's bots (ocr-1 ...) are not containers: they are only switched off while Docker
+    # has its turn on a shared database, and must still be there, with their accounts, afterwards.
+    gone = [b for b in dead if not is_supervisor_bot(b)]
+    for bot in gone:                      # what it held goes back to the line now, not after
+        if bot.stage in STAGES:           # stuck_after_minutes (a recreated container has a new name)
+            stage_queue.reclaim(bot.stage, bot.name, stage_queue.settings_of(bot.stage)["max_attempts"])
+    Bot.objects.filter(pk__in=[b.pk for b in gone]).delete()
+    return [b.name for b in gone]
 
 
 def ask_llm() -> int:
@@ -96,6 +111,23 @@ def ask_llm() -> int:
     from .kafka_bridge import publish_llm_safely
     return publish_llm_safely()
 
+
+def open_manual_entries() -> tuple[int, int]:
+    """Every folder in manual review gets its row, and every row not sent yet is sent.
+    The safety net for: the LLM switched off (its waiting folders move to manual at once),
+    Kafka down when a bot tried, and folders that were in manual before this existed.
+    Returns (rows created, messages sent)."""
+    from .manual_entries import open_and_publish_safely
+    return open_and_publish_safely()
+
+
+def open_trips() -> tuple[int, int]:
+    """Every folder that reached trip creation gets its trip row, and every row not sent yet is sent.
+    The safety net for: the LLM in PostgreSQL mode (its bots don't do this themselves), Kafka down
+    when a bot tried, and folders that reached trip creation before this existed.
+    Returns (rows created, messages sent)."""
+    from .trips import open_and_publish_safely
+    return open_and_publish_safely()
 
 def publish_ready_folders() -> int:
     """OCR in Kafka mode: send folders whose images are all ready to the OCR topic.

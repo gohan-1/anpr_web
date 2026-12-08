@@ -55,6 +55,12 @@ class Command(BaseCommand):
                 self.stdout.write(f"Sent {sent} folder(s) to the OCR topic")
             if asked := housekeeping.ask_llm():
                 self.stdout.write(f"Asked the LLM about {asked} folder(s)")
+            opened, announced = housekeeping.open_manual_entries()
+            if opened or announced:
+                self.stdout.write(f"Manual review: {opened} new row(s), {announced} message(s) sent")
+            opened, announced = housekeeping.open_trips()
+            if opened or announced:
+                self.stdout.write(f"Trips: {opened} new row(s), {announced} message(s) sent")
             if docker and (changed := housekeeping.assign_reader_shards(stale)):
                 self.stdout.write(f"Gave {changed} reader bot(s) a new shard")
             if docker and (gone := housekeeping.remove_dead_bots(dead_after)):

@@ -1,0 +1,34 @@
+# Settings of the OCR bot that are NOT secret. Passwords and API keys are in the Secrets
+# `anpr-env` and `anpr-ocr-secret` (see ocr-bot.yaml for the commands that create them).
+#
+#   kubectl apply -f k8s/ocr-configmap.yaml
+#   kubectl get configmap anpr-ocr-config -o yaml
+#
+# After a change here: kubectl apply -f k8s/ocr-configmap.yaml
+#                      kubectl rollout restart deployment bot-ocr     (pods read it only at start)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: anpr-ocr-config
+data:
+  # local, staging or production
+  ANPR_ENV: "local"
+  # "docker" = one bot per container/pod, it registers itself, the housekeeper removes it when it dies
+  ANPR_BOTS_MANAGED_BY: "docker"
+  ANPR_READ_ONLY: "false"
+
+  # The OCR bot takes its folders from the Kafka topic anpr.ocr
+  ANPR_OCR_MODE: "kafka"
+  ANPR_READER_MODE: "kafka"
+  ANPR_LLM_MODE: "kafka"
+  # Kafka runs in Docker (service `kafka`). The node is joined to the Docker network anpr_default,
+  # so the name `kafka` is found.
+  KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+
+  # The PostgreSQL of this machine, through the `localdb` forwarder (make docker-local-up starts it).
+  # 172.17.0.1 = Docker's default bridge on this machine.
+  ANPR_DB_ENGINE: "postgres"
+  POSTGRES_HOST: "172.17.0.1"
+  POSTGRES_PORT: "15432"
+  POSTGRES_DB: "anpr"
+  POSTGRES_USER: "anpr"

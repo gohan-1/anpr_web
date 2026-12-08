@@ -14,7 +14,7 @@ from rest_framework.decorators import action, api_view
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
-from pipeline.config import load_config, reader_mode
+from pipeline.config import load_config, reader_mode, stage_defaults
 from pipeline.stages import BOT_STAGES, STAGE_LABELS, STAGES
 
 from . import schema as docs
@@ -124,7 +124,7 @@ def _overview() -> dict:
         bots = list(_stage_bots(name))
         active = [b for b in bots if b.desired_running and not b.delete_requested]
         settings_now = stage_queue.settings_of(name)
-        defaults = load_config().get("stages", {}).get(name, {})
+        defaults = stage_defaults(name)
         stages.append({
             "stage": name,
             "label": STAGE_LABELS[name],

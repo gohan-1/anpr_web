@@ -14,7 +14,6 @@ const SECTIONS = [
   { key: "manual", label: "Manual review", rule: (l) => `Plate confidence ${pct(l.manual)} to below ${pct(l.llm)}, or the OCR API gave no answer` },
   { key: "discard", label: "Discarded", rule: (l) => `Plate confidence below ${pct(l.manual)}, or no plate found` },
 ];
-const DEFAULT_LIMITS = { trip: 0.95, llm: 0.64, manual: 0.4 };
 
 export default function RoutesPage() {
   // The section, search and page live in the URL, so a view can be bookmarked or shared.
@@ -47,7 +46,7 @@ export default function RoutesPage() {
 
   const counts = data?.counts ?? {};
   const total = SECTIONS.reduce((sum, s) => sum + (counts[s.key] ?? 0), 0);
-  const limits = { ...DEFAULT_LIMITS, ...Object.fromEntries(Object.entries(data?.limits ?? {}).filter(([, v]) => v != null)) };
+  const limits = data?.limits;       // the limits in use come from the server (settings.yaml / Pipeline page), never from here
   const current = SECTIONS.find((s) => s.key === route);
 
   return (
@@ -67,7 +66,7 @@ export default function RoutesPage() {
               <span className="rt-card__label"><i className="rt-dot" aria-hidden="true" />{s.label}</span>
               <span className="rt-card__count">{data ? n.toLocaleString() : "–"}</span>
               <span className="rt-card__share">{total ? `${pct(n / total)} of ${total.toLocaleString()} folders` : "No folder decided yet"}</span>
-              <span className="rt-card__rule">{s.rule(limits)}</span>
+              <span className="rt-card__rule">{limits ? s.rule(limits) : "\u00a0"}</span>
             </button>
           );
         })}
@@ -86,7 +85,7 @@ export default function RoutesPage() {
         <div className="rt-section__head">
           <div>
             <h2><i className="rt-dot" aria-hidden="true" />{current.label}</h2>
-            <p className="muted small">{current.rule(limits)}</p>
+            <p className="muted small">{limits ? current.rule(limits) : "\u00a0"}</p>
           </div>
           <div className="rt-section__search">
             <label className="sr-only" htmlFor="rt-q">Search in this section</label>

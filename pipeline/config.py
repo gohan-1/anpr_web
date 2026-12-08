@@ -20,6 +20,27 @@ def load_config() -> dict:
     return cfg
 
 
+# The confidence limits: the ONE place in the code where these numbers are written.
+# The values in use are in config/settings.yaml under "stages:" (or saved on the Pipeline page);
+# these are only used when the file has no value. Never write 0.95 / 0.79 / 0.40 / 0.85 anywhere
+# else: read them with stage_defaults("ocr") or, in Django, stage_queue.settings_of("ocr").
+DEFAULT_STAGE_SETTINGS = {
+    "ocr": {                                        # compared with the best PLATE confidence of a folder
+        "trip_if_confidence_at_least": 0.95,        # at or above -> create the trip
+        "llm_if_confidence_at_least": 0.79,         # at or above (but below the trip limit) -> LLM
+        "manual_if_confidence_at_least": 0.40,      # at or above (but below the LLM limit) -> manual review;
+    },                                              # below, or no plate -> discard
+    "llm": {                                        # compared with the confidence in the LLM's answer
+        "trip_if_confidence_at_least": 0.85,        # at or above -> create the trip, below -> manual review
+    },
+}
+
+
+def stage_defaults(stage: str) -> dict:
+    """A stage's settings from settings.yaml, with the limits above for anything the file leaves out."""
+    return {**DEFAULT_STAGE_SETTINGS.get(stage, {}), **load_config().get("stages", {}).get(stage, {})}
+
+
 def reader_mode() -> str:
     """How reader bots find new folders: "scan" (folders on disk) or "kafka" (the folders topic).
     ANPR_READER_MODE in the env file wins over reader.mode in settings.yaml."""

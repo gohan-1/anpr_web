@@ -15,6 +15,7 @@ from collections import Counter
 
 from django.db import transaction
 from django.utils import timezone
+from pipeline.config import DEFAULT_STAGE_SETTINGS
 from pipeline.tracing import traced
 
 from . import stage_queue
@@ -23,16 +24,12 @@ from .models import Folder, Image, IntakeFolder, Route
 logger = logging.getLogger(__name__)
 
 # The decision looks only at the PLATE confidence (the API's "plate_conf"), never its general "confidance".
-TRIP_AT = 0.95     # at or above -> create the trip
-LLM_AT = 0.64      # at or above (but below TRIP_AT) -> LLM
-MANUAL_AT = 0.40   # at or above (but below LLM_AT) -> manual review; below, or no plate -> discard
-
-
 def _thresholds(cfg: dict) -> tuple[float, float, float]:
-    """The three cut-off points; cfg can override each default."""
-    return (cfg.get("trip_if_confidence_at_least", TRIP_AT),
-            cfg.get("llm_if_confidence_at_least", LLM_AT),
-            cfg.get("manual_if_confidence_at_least", MANUAL_AT))
+    """The three cut-off points (trip, LLM, manual). cfg is the OCR stage's settings; a limit it
+    doesn't have comes from pipeline.config.DEFAULT_STAGE_SETTINGS, the one place they are written."""
+    limits = {**DEFAULT_STAGE_SETTINGS["ocr"], **{k: v for k, v in cfg.items() if v is not None}}
+    return (limits["trip_if_confidence_at_least"], limits["llm_if_confidence_at_least"],
+            limits["manual_if_confidence_at_least"])
 
 
 def decide(images, cfg: dict, name: str = "") -> tuple[str, str, object]:
@@ -96,6 +93,12 @@ def finish_folder(folder: IntakeFolder, cfg: dict) -> bool:
     if to == "needs_llm":                # LLM in Kafka mode: ask now (does nothing in PostgreSQL mode)
         from .kafka_bridge import publish_llm_safely
         publish_llm_safely([folder.id])
+    elif to == "manual":                 # a person must look: save the manual entry row and announce it
+        from .manual_entries import open_and_publish_safely
+        open_and_publish_safely([folder.id])
+    elif to == "needs_trip":             # OCR was sure: save the trip row and announce it
+        from .trips import open_and_publish_safely as open_trip
+        open_trip([folder.id])
     return True
 
 

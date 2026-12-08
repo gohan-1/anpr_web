@@ -295,8 +295,8 @@ class OcrStageTests(TestCase):
         cfg = {"trip_if_confidence_at_least": 0.9}
         self.assertEqual(decide(imgs, cfg)[0], "needs_trip")
         self.assertEqual(decide(imgs, {"trip_if_confidence_at_least": 0.99})[0], "needs_llm")
-        # only the best plate's confidence counts: 0.95+ trip, 0.64+ LLM, 0.40+ manual, lower discard
-        for best, to in [(0.95, "needs_trip"), (0.94, "needs_llm"), (0.64, "needs_llm"), (0.63, "manual"),
+        # only the best plate's confidence counts: 0.95+ trip, 0.79+ LLM, 0.40+ manual, lower discard
+        for best, to in [(0.95, "needs_trip"), (0.94, "needs_llm"), (0.79, "needs_llm"), (0.78, "manual"),
                          (0.40, "manual"), (0.39, "discard")]:
             imgs[0].confidence, imgs[1].confidence = best, min(best, 0.3)
             self.assertEqual(decide(imgs, {})[0], to, best)
@@ -348,11 +348,14 @@ class OcrStageTests(TestCase):
         self.assertIsNone(parse_response(general_only)["confidence"])
 
     def test_confidence_limits_must_stay_in_order(self):
+        now = stage_queue.settings_of("ocr")           # whatever settings.yaml says today
+        over_trip = min(1.0, now["trip_if_confidence_at_least"] + 0.01)
+        over_llm = now["llm_if_confidence_at_least"] + 0.01
         with self.assertRaises(ValueError) as bad:
-            stage_queue.save_settings("ocr", {"llm_if_confidence_at_least": 0.99})      # above the trip limit
+            stage_queue.save_settings("ocr", {"llm_if_confidence_at_least": over_trip})      # above the trip limit
         self.assertIn("llm_if_confidence_at_least", bad.exception.args[0])
         with self.assertRaises(ValueError):
-            stage_queue.save_settings("ocr", {"manual_if_confidence_at_least": 0.7})    # above the LLM limit
+            stage_queue.save_settings("ocr", {"manual_if_confidence_at_least": over_llm})    # above the LLM limit
         now = stage_queue.save_settings("ocr", {"trip_if_confidence_at_least": 0.9, "llm_if_confidence_at_least": 0.5,
                                                 "manual_if_confidence_at_least": 0.2})
         self.assertEqual([now[k] for k in stage_queue.CONFIDENCE_LIMITS], [0.9, 0.5, 0.2])
@@ -498,6 +501,25 @@ class DockerModeTests(APITestCase):
         self.alive("ocr-old", ago=3600)
         call_command("housekeeper", "--once", stdout=StringIO())
         self.assertEqual(dict(Bot.objects.values_list("name", "shard")), {"reader-a": "1/2", "reader-b": "2/2"})
+
+    def test_housekeeper_keeps_the_supervisors_bots_when_docker_has_its_turn_on_the_same_database(self):
+        # make docker-local-up: the bots of `make start` are only switched off, their rows must survive
+        self.alive("ocr-1", ago=3600, host="my-laptop", api_username="gate1")       # a supervisor bot, off for an hour
+        self.alive("ocr-0123456789ab", ago=3600, host="0123456789ab")              # a container that is gone
+        call_command("housekeeper", "--once", stdout=StringIO())
+        self.assertEqual(list(Bot.objects.values_list("name", "api_username")), [("ocr-1", "gate1")])
+
+    def test_supervisor_ignores_the_bots_of_containers(self):
+        from core.management.commands import bot_supervisor
+        mine = self.alive("ocr-1", ago=3600, host=bot_supervisor.HOST)
+        self.alive("ocr-0123456789ab", ago=3600, host="0123456789ab")              # left behind by docker-local-down
+        command = bot_supervisor.Command()
+        command.procs, command.stop_asked, command.restarting, command.crashes = {}, {}, set(), {}
+        command.bcfg = {"stale_after_seconds": 30, "stop_grace_seconds": 60}
+        started = []
+        with patch.object(command, "start", side_effect=lambda bot: started.append(bot.name)):
+            command.reconcile()
+        self.assertEqual(started, [mine.name])
 
     def test_supervisor_refuses_in_docker_mode(self):
         with self.assertRaisesMessage(CommandError, "housekeeper"):

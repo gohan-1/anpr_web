@@ -56,8 +56,8 @@ LLM_OFF_REASON = "LLM is switched off"
 def settings_of(stage: str) -> dict:
     """settings.yaml defaults for this stage, with any value saved on the Pipeline page on top.
     Bots call this before every batch, so a change applies without a restart."""
-    from pipeline.config import load_config
-    values = dict(load_config().get("stages", {}).get(stage, {}))
+    from pipeline.config import stage_defaults
+    values = stage_defaults(stage)
     saved = StageSettings.objects.filter(stage=stage).values_list("values", flat=True).first()
     values.update(saved or {})
     return values
@@ -71,8 +71,8 @@ def _limits_out_of_order(stage: str, changes: dict) -> dict:
     for a change that would break that order (checked against the values as they would be saved)."""
     if not any(key in changes for key in CONFIDENCE_LIMITS):
         return {}
-    from pipeline.config import load_config
-    defaults = load_config().get("stages", {}).get(stage, {})
+    from pipeline.config import stage_defaults
+    defaults = stage_defaults(stage)
     after = {**settings_of(stage), **{k: defaults.get(k) if v is None else v for k, v in changes.items()}}
     trip, llm, manual = (after.get(key) for key in CONFIDENCE_LIMITS)
     problems = {}

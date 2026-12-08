@@ -27,15 +27,15 @@ import time
 from django.db.models import F
 from django.utils import timezone
 
-from core import stage_queue
+from core import stage_queue, trips
 from core.kafka_bridge import LLM_SERVICE, llm_topics, publish_llm_safely
+from core.manual_entries import open_and_publish_safely
 from core.models import Bot, IntakeFolder, LlmCall
 from pipeline import kafka_client as kc
+from pipeline.config import DEFAULT_STAGE_SETTINGS
 
 from .kafka_stage import KafkaStageBot
 from .runner import BaseBot, log
-
-DEFAULT_TRIP_CONFIDENCE = 0.85
 
 
 def _number(value):
@@ -132,7 +132,7 @@ class KafkaLlmBot(BaseBot):
                 return "asked_again"
             return "failed"
 
-        limit = self.scfg.get("trip_if_confidence_at_least", DEFAULT_TRIP_CONFIDENCE)
+        limit = self.scfg.get("trip_if_confidence_at_least", DEFAULT_STAGE_SETTINGS["llm"]["trip_if_confidence_at_least"])
         to, reason = decide(answer["plate_number"], answer["confidence"], limit)
         moved = stage_queue.finish("llm", folder, LLM_SERVICE, to, route_reason=reason[:255], llm_answered_at=now,
                                    **{f"llm_{k}": v for k, v in answer.items()})
@@ -140,4 +140,8 @@ class KafkaLlmBot(BaseBot):
             return "ignored"
         stage_queue.record("llm", 1, 0)
         Bot.objects.filter(pk=self.bot_id).update(processed=F("processed") + 1)
+        if to == "manual":                    # the LLM was not sure: a person must look
+            open_and_publish_safely([folder.id])
+        elif to == "needs_trip":              # the LLM was sure: save the trip row and announce it
+            trips.open_and_publish_safely([folder.id])
         return to

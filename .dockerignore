@@ -25,3 +25,6 @@ unused/
 
 # log files written by the web app and bots (ANPR_LOG_DIR)
 logs/
+
+# a second data folder used for local tests
+data2/

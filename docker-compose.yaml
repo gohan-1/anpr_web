@@ -173,7 +173,24 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      kafka:                              # LLM in Kafka mode (ANPR_LLM_MODE=kafka) reads its answers there
+        condition: service_healthy
     stop_grace_period: 60s
+    restart: unless-stopped
+
+  llm-mock:                               # OPTIONAL: only with --profile llm-mock. Stands in for the real LLM
+    image: anpr-app:latest                # service: reads anpr.llm.requests, answers on anpr.llm.results.
+    profiles: ["llm-mock"]                # Needs ANPR_LLM_MODE=kafka for the bots. Remove when the real one exists.
+    command: python -m services.llm_mock
+    env_file:
+      - envs/.env.docker
+    volumes:
+      - ./config:/app/config:ro
+      - ./logs:/app/logs
+    depends_on:
+      kafka:
+        condition: service_healthy
+    stop_grace_period: 15s
     restart: unless-stopped
 
   bot-trip:

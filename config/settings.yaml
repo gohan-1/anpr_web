@@ -78,7 +78,7 @@ stages:                         # (Pipeline page) = can also be changed live the
   ocr:
     # All three limits are compared with the PLATE confidence (the API's plate_conf), not its general confidance.
     trip_if_confidence_at_least: 0.95    # (Pipeline page) best plate this sure -> trip
-    llm_if_confidence_at_least: 0.64     # (Pipeline page) this sure, but below the trip limit -> LLM
+    llm_if_confidence_at_least: 0.79    # (Pipeline page) this sure, but below the trip limit -> LLM
     manual_if_confidence_at_least: 0.40  # (Pipeline page) this sure, but below the LLM limit -> manual review;
                                          # lower, or no plate at all -> discard
     batch_size: 20
@@ -95,12 +95,17 @@ stages:                         # (Pipeline page) = can also be changed live the
     # mode: kafka               # or env ANPR_LLM_MODE=kafka: ask the LLM service through Kafka
     trip_if_confidence_at_least: 0.85   # kafka mode: the LLM's answer goes to trip from this confidence, else manual
     enabled: true
+  manual:
+    mode: kafka                 # or env ANPR_MANUAL_MODE. kafka = every folder that arrives in manual review
+                                # is announced on kafka.topics.manual; postgres = only saved in the database
   trip:
     batch_size: 20
     parallel: 4
     max_attempts: 3
     stuck_after_minutes: 10
     placeholder_seconds: 0.05   # pretend work per folder until the real trip service exists
+    publish: true               # or env ANPR_TRIP_PUBLISH=1/0. true = every folder that arrives at trip creation
+                                # is sent to kafka.topics.trip; false = only saved in the database (table Trip)
 
 # ---------------------------------------------------------------- the mock LLM service (make llm-mock)
 # Stands in for the real LLM service until it exists. It is NOT part of the pipeline: stop it and
@@ -127,5 +132,6 @@ kafka:
     ocr: anpr.ocr               # preprocess (or reader, if preprocessing is off) -> ocr bots 
     llm_requests: anpr.llm.requests   # ocr bots -> LLM service (we produce)
     llm_results: anpr.llm.results               # ocr -> llm bots
-    trip: anpr.trip             # ocr / llm -> trip bots
+    manual: anpr.manual         # folders that arrive in manual review (we produce; the reader comes later)
+    trip: anpr.trip             # the trip data of every folder that arrives at trip creation (we produce)
 

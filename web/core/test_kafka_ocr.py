@@ -34,6 +34,7 @@ class Captured:
     def __enter__(self):
         self.patches = [patch("pipeline.kafka_client.send", side_effect=lambda p, t, key, data: self.sent.append((t, key, data))),
                         patch("pipeline.kafka_client.flush"),
+                        patch("pipeline.kafka_client.ensure_topics", return_value=[]),
                         patch("pipeline.kafka_client.make_producer", return_value=object())]
         for p in self.patches:
             p.start()

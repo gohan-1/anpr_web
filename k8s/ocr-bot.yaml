@@ -1,0 +1,68 @@
+# The OCR bot in Kubernetes. The same image and the same command as the `bot-ocr` service
+# in docker-compose.yaml; one pod = one OCR bot.
+#
+# A Deployment, not a bare Pod: it keeps `replicas` pods alive (a dead pod is started again)
+# and it can be scaled:
+#   kubectl scale deployment bot-ocr --replicas=3        (max 6 = partitions of anpr.ocr)
+#
+# BEFORE the first apply:
+#   1. the two secrets (passwords and API keys, taken from your env files, never written in a yaml):
+#        kubectl create secret generic anpr-env --from-env-file=.env
+#        kubectl create secret generic anpr-ocr-secret --from-env-file=envs/.env.ocr
+#   2. the settings:
+#        kubectl apply -f k8s/ocr-configmap.yaml
+#   3. the image inside the cluster:
+#        kind load docker-image anpr-app:latest --name anpr
+#
+# Then:
+#   kubectl apply -f k8s/ocr-bot.yaml
+#   kubectl get pods -l app=bot-ocr
+#   kubectl logs -f deployment/bot-ocr
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bot-ocr
+  labels:
+    app: bot-ocr
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bot-ocr
+  template:
+    metadata:
+      labels:
+        app: bot-ocr
+    spec:
+      terminationGracePeriodSeconds: 60          # time to finish the folder in hand before it is killed
+      securityContext:
+        runAsUser: 1000                          # the same user as on this machine: may write logs/
+        runAsGroup: 1000
+      containers:
+      - name: bot-ocr
+        image: anpr-app:latest
+        imagePullPolicy: Never                   # the image is loaded with `kind load`, not pulled
+        command: ["python", "-m", "bots", "--stage", "ocr", "--yes"]
+        workingDir: /home/vishhnu/pipeline       # run the code of the project folder (no rebuild needed)
+        envFrom:                                 # later entries win: the ConfigMap overrides the env files
+        - secretRef:
+            name: anpr-env                       # from .env: database password, OCR_API_KEY
+        - secretRef:
+            name: anpr-ocr-secret                # from envs/.env.ocr: the OCR account of the bot
+        - configMapRef:
+            name: anpr-ocr-config
+        volumeMounts:
+        - name: project
+          mountPath: /home/vishhnu/pipeline      # SAME path as on this machine: the folder paths stored
+                                                 # in the database are valid in the pod
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            memory: 1Gi
+      volumes:
+      - name: project
+        hostPath:
+          path: /home/vishhnu/pipeline           # exists on the node thanks to k8s/kind-cluster.yaml
+          type: Directory

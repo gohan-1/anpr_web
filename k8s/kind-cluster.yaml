@@ -1,0 +1,13 @@
+# The kind cluster for ANPR: one node, with the project folder mounted into it at the same path.
+# Without this mount the pods cannot see the image files (data2/...) or the code.
+#
+#   kind delete cluster --name anpr                                   (the old one, it has no mount)
+#   kind create cluster --name anpr --config k8s/kind-cluster.yaml
+#   docker network connect anpr_default anpr-control-plane            (so pods can reach `kafka`)
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  extraMounts:
+  - hostPath: /home/vishhnu/pipeline
+    containerPath: /home/vishhnu/pipeline

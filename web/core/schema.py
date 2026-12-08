@@ -193,9 +193,9 @@ PIPELINE_ROUTES = extend_schema(
     responses={200: OpenApiTypes.OBJECT, 400: ERROR},
     examples=[_ex("Sent to the LLM", {
         "route": "llm", "counts": {"trip": 812, "llm": 96, "manual": 31, "discard": 12}, "count": 96, "page": 1,
-        "pages": 2, "limits": {"trip": 0.95, "llm": 0.64, "manual": 0.4},
+        "pages": 2, "limits": {"trip": 0.95, "llm": 0.79, "manual": 0.4},
         "results": [{"id": 7, "result_id": 5, "name": "ocr_4393072", "plate": "R87728", "city": "Dubai",
-                     "confidence": 0.82, "images": 4, "reason": "Best read R87728 has confidence 0.82, between 0.64 and 0.95",
+                     "confidence": 0.82, "images": 4, "reason": "Best read R87728 has confidence 0.82, between 0.79 and 0.95",
                      "stage": "needs_trip", "stage_label": "Waiting for trip", "read_at": "2026-11-25T10:03:18Z"}]},
         response=True, status=200)])
 

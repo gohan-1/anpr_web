@@ -1,0 +1,18 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: bot-ocr-scaler
+spec:
+  scaleTargetRef:
+    name: bot-ocr              # the Deployment in k8s/ocr-bot.yaml
+  minReplicaCount: 1           # never fewer than this (0 = no bots when the topic is empty)
+  maxReplicaCount: 6           # never more (6 = partitions of anpr.ocr)
+  pollingInterval: 30          # look at Kafka every 30 seconds
+  cooldownPeriod: 300          # wait 5 minutes before going down to 0
+  triggers:
+  - type: kafka
+    metadata:
+      bootstrapServers: kafka:9092
+      consumerGroup: anpr-ocr
+      topic: anpr.ocr
+      lagThreshold: "50"       # one bot per 50 waiting folders
