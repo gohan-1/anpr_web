@@ -13,4 +13,4 @@ export function api<T = unknown>(
   options?: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown },
 ): Promise<T>;
 
-export function fetchImageUrl(imageId: number | string): Promise<string>;
+export function fetchImageUrl(imageId: number | string, path?: string): Promise<string>;

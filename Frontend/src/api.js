@@ -45,8 +45,9 @@ export async function api(path, { method = "GET", body } = {}) {
 
 // <img src="..."> can't send headers, so we fetch the image with the token
 // and turn it into a temporary local URL the <img> can show.
-export async function fetchImageUrl(imageId) {
-  const res = await fetch(`/api/images/${imageId}/file/`, { headers: authHeaders() });
+// `path` is for images that live somewhere else in the API (the Compare page: /compare/images/<id>/file/).
+export async function fetchImageUrl(imageId, path = `/images/${imageId}/file/`) {
+  const res = await fetch(`/api${path}`, { headers: authHeaders() });
   if (!res.ok) throw new ApiError(res.status, "Image not available");
   return URL.createObjectURL(await res.blob());
 }
