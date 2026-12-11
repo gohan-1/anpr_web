@@ -546,6 +546,7 @@ tr.is-open td { background: #F6F7F5; }
 .lf-sink rect { stroke-width: 1.5; }
 .lf-sink--ok rect { stroke: var(--lf-good); fill: rgb(79 208 138 / .12); }
 .lf-sink--none rect { stroke: #8D9AA3; fill: rgb(141 154 163 / .12); }
+.lf-sink--bad rect { stroke: #D0609A; fill: rgb(208 96 154 / .12); }
 .lf-sink--warn rect { stroke: var(--lf-warn); fill: rgb(245 182 46 / .1); }
 @keyframes lf-glow { 50% { stroke: #4FD08A; } }
 @keyframes lf-pulse { 50% { opacity: .4; } }
@@ -615,6 +616,7 @@ tr.is-open td { background: #F6F7F5; }
 .rt--llm { --rt: #2E6F95; --rt-bg: #E6EEF4; }
 .rt--manual { --rt: #B07A00; --rt-bg: #FBEFC9; }
 .rt--discard { --rt: #7A5BA8; --rt-bg: #ECE6F4; }
+.rt--wrong_direction { --rt: #A83E72; --rt-bg: #F6E3EC; }
 .rt-dot { display: inline-block; width: .65rem; height: .65rem; border-radius: 50%; background: var(--rt); margin-right: .45rem; }
 .rt-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .75rem; margin: 1rem 0 .6rem; }
 .rt-card { display: flex; flex-direction: column; gap: .15rem; text-align: left; font: inherit; color: var(--ink); cursor: pointer;

@@ -329,7 +329,7 @@ def folders_ready(folder_ids) -> list[IntakeFolder]:
 def route_folder(folder: IntakeFolder, to: str, reason: str) -> bool:
     """Moves a folder out of 'reading' exactly once. If two OCR bots finish the last two
     images of the same folder at the same moment, only one of them wins this update."""
-    extra = {"finished_at": timezone.now()} if to in ("done", "manual", "discard", "failed") else {}
+    extra = {"finished_at": timezone.now()} if to in ("done", "manual", "discard", "failed", "wrong_direction") else {}
     moved = bool(IntakeFolder.objects.filter(id=folder.id, stage="reading").update(
         stage=to, route_reason=reason[:255], **extra))
     if moved:
@@ -414,7 +414,7 @@ def live() -> dict:
            "no_plate": sum(1 for _, _, _, plate in calls if not plate),
            "avg_confidence": round(sum(sure) / len(sure), 3) if sure else None}
 
-    routed = {"trip": 0, "llm": 0, "manual": 0, "discard": 0}
+    routed = {name: 0 for name in OCR_ROUTES.values()}
     for route, n in (IntakeFolder.objects.filter(read_at__gte=now - timedelta(seconds=60))
                      .values_list("ocr_route").annotate(n=Count("id"))):
         if route in routed:
@@ -429,11 +429,13 @@ def live() -> dict:
 
 
 # The OCR decision's answer -> the short name stored in IntakeFolder.ocr_route.
-OCR_ROUTES = {"needs_trip": "trip", "needs_llm": "llm", "manual": "manual", "discard": "discard"}
+# wrong_direction is not an OCR answer: the direction check (core/ocr_results.py) overrules the other four.
+OCR_ROUTES = {"needs_trip": "trip", "needs_llm": "llm", "manual": "manual", "discard": "discard",
+              "wrong_direction": "wrong_direction"}
 
 
 def routed_folders(route: str, search: str = "", page: int = 1, size: int = 50) -> dict:
-    """The folders the OCR decision sent one way (trip / llm / manual / discard), newest first,
+    """The folders the OCR decision sent one way (trip / llm / manual / discard / wrong_direction), newest first,
     with how many went each way and the limits the decision uses (Routes page)."""
     from .models import Folder
     counts = {name: 0 for name in OCR_ROUTES.values()}
@@ -472,7 +474,7 @@ def line_stats() -> dict:
 
 
 # ---------------------------------------------------------------- maintenance (Pipeline page)
-REOPENABLE = ("needs_llm", "needs_trip", "manual", "discard", "failed")   # folder lines a retried image may reopen
+REOPENABLE = ("needs_llm", "needs_trip", "manual", "discard", "failed", "wrong_direction")   # folder lines a retried image may reopen
 
 
 @traced

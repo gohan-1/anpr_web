@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from core import tickets
-from core.models import IntakeFolder, LlmCall, ManualEntry, Trip
+from core.models import IntakeFolder, LlmCall, ManualEntry, Trip, WrongDirection
 
 from .test_kafka_ocr import make_folder
 
@@ -40,6 +40,10 @@ class TicketTests(TestCase):
         self.none = folder("none", "discard", "discard", number="", confidence=None)
         self.low = folder("low", "discard", "discard", confidence=0.2)
         self.broken = folder("broken", "trip", "failed", failed_in="trip", last_error="trip service down")
+        self.wrong = folder("wrong", "wrong_direction", "wrong_direction", direction="reverse", is_exit=False)
+        WrongDirection.objects.create(folder=self.wrong, accuracy="high", direction="reverse", is_exit=False,
+                                      expected="forward, approaching, front", plate_number="87728", plate_code="R",
+                                      confidence=0.9, came_from="Wrong direction")
         old = folder("old", "discard", "discard", confidence=0.1)
         IntakeFolder.objects.filter(pk=old.pk).update(read_at=now - timedelta(days=30))
 
@@ -52,6 +56,7 @@ class TicketTests(TestCase):
         self.assertEqual(sorted(self.names("manual")), ["person", "unsure"])
         self.assertEqual(sorted(self.names("discard")), ["low", "none", "old"])
         self.assertEqual(self.names("failed"), ["broken"])
+        self.assertEqual(self.names("wrong_direction"), ["wrong"])
 
     def test_sub_filters_search_and_days(self):
         self.assertEqual(self.names("trip", sub="llm"), ["asked"])
@@ -60,6 +65,9 @@ class TicketTests(TestCase):
         self.assertEqual(self.names("manual", sub="open"), ["unsure"])
         self.assertEqual(self.names("manual", sub="correct"), ["person"])
         self.assertEqual(self.names("discard", sub="no_plate"), ["none"])
+        self.assertEqual(self.names("wrong_direction", sub="entry"), ["wrong"])
+        self.assertEqual(self.names("wrong_direction", sub="exit"), [])
+        self.assertEqual(self.names("wrong_direction", search="8772"), ["wrong"])
         self.assertEqual(self.names("trip", search="87729"), ["asked"])            # the final plate
         self.assertEqual(self.names("manual", search="unsu"), ["unsure"])          # the folder name
         today = str(timezone.localdate())
@@ -72,7 +80,7 @@ class TicketTests(TestCase):
     def test_the_overview_counts_every_type_and_its_days(self):
         by_type = {t["type"]: t for t in tickets.overview()["types"]}
         self.assertEqual({k: v["total"] for k, v in by_type.items()},
-                         {"trip": 2, "llm": 2, "manual": 2, "discard": 3, "failed": 1})
+                         {"trip": 2, "llm": 2, "manual": 2, "discard": 3, "wrong_direction": 1, "failed": 1})
         self.assertEqual((by_type["discard"]["today"], by_type["discard"]["last_7_days"]), (2, 2))   # "old" is 30 days back
         self.assertEqual((len(by_type["trip"]["daily"]), by_type["trip"]["daily"][-1]["count"]), (14, 2))
         self.assertEqual({s["key"]: s["count"] for s in by_type["manual"]["subs"]},
@@ -93,9 +101,23 @@ class TicketTests(TestCase):
         client = APIClient()
         self.assertEqual(client.get("/api/tickets/").status_code, 401)
         client.force_authenticate(get_user_model().objects.create_user("u", password="p"))
-        self.assertEqual(len(client.get("/api/tickets/").json()["types"]), 5)
+        self.assertEqual(len(client.get("/api/tickets/").json()["types"]), 6)
         self.assertEqual(client.get("/api/tickets/manual/?sub=open").json()["count"], 1)
         self.assertEqual(client.get("/api/tickets/nonsense/").status_code, 404)
         self.assertEqual(client.get("/api/tickets/trip/?sub=nonsense").status_code, 400)
         self.assertEqual(client.get(f"/api/tickets/folder/{self.sure.id}/").json()["name"], "sure")
         self.assertEqual(client.get("/api/tickets/folder/999999/").status_code, 404)
+
+
+class WrongDirectionTicketTests(TestCase):
+    def test_the_row_and_the_ticket_say_what_was_wrong(self):
+        f = folder("wrong", "wrong_direction", "wrong_direction", direction="forward", is_exit=True)
+        WrongDirection.objects.create(folder=f, accuracy="high", direction="forward", is_exit=True,
+                                      expected="reverse, moving away, rear", plate_number="87728", confidence=0.9)
+        row = tickets.listing("wrong_direction")["results"][0]
+        self.assertEqual((row["direction"], row["gate"], row["expected"], row["plate"]["number"]),
+                         ("forward", "exit", "reverse, moving away, rear", "87728"))
+        one = tickets.detail(f.id)
+        self.assertEqual((one["types"], one["direction"], one["is_exit"]), (["wrong_direction"], "forward", True))
+        self.assertEqual(one["wrong_direction"]["expected"], "reverse, moving away, rear")
+        self.assertIn("Stopped: wrong direction", [e["what"] for e in one["timeline"]])

@@ -24,6 +24,7 @@ const ROADS = {
   llmToTrip: "M880,80 C960,80 960,90 960,150",
   toManual: "M650,215 C690,215 675,350 715,350 L760,350",
   toDiscard: "M620,262 L620,405 C620,440 650,440 690,440 L760,440",
+  toWrongDirection: "M600,262 L600,455 C600,488 632,488 665,488 L935,488 C965,488 965,488 965,472",
   toDone: "M1020,200 L1110,200",
 };
 
@@ -196,7 +197,7 @@ function Tile({ label, value, note, tone, meter }) {
 
 // ---------------------------------------------------------------- the map
 function Board({ stages, speedOf, limits, live, folders, history, selected, onSelect, motion }) {
-  const routed = live?.routed_last_minute ?? { trip: 0, llm: 0, manual: 0, discard: 0 };
+  const routed = live?.routed_last_minute ?? { trip: 0, llm: 0, manual: 0, discard: 0, wrong_direction: 0 };
   const oldest = (name) => live?.stages?.[name]?.oldest_waiting_seconds;
   const pre = stages.preprocess;
   // with preprocessing switched off the reader's images go straight to the OCR line
@@ -226,6 +227,7 @@ function Board({ stages, speedOf, limits, live, folders, history, selected, onSe
         <Road d={ROADS.llmToTrip} speed={speedOf(stages.llm)} motion={motion} kind="folder" />
         <Road d={ROADS.toManual} speed={routed.manual / 60} motion={motion} kind="folder" />
         <Road d={ROADS.toDiscard} speed={(routed.discard ?? 0) / 60} motion={motion} kind="folder" />
+        <Road d={ROADS.toWrongDirection} speed={(routed.wrong_direction ?? 0) / 60} motion={motion} kind="folder" />
         <Road d={ROADS.toDone} speed={speedOf(stages.trip)} motion={motion} kind="folder" />
 
         {pre.enabled && <Line x={270} y={200} stage={pre} limit={limits.preprocess} oldest={oldest("preprocess")} center />}
@@ -249,6 +251,11 @@ function Board({ stages, speedOf, limits, live, folders, history, selected, onSe
           <rect x={760} y={410} width={120} height={62} rx={10} />
           <text x={820} y={432} className="lf-map__label" textAnchor="middle">Discarded</text>
           <text x={820} y={460} className="lf-map__count" textAnchor="middle">{(folders.discard ?? 0).toLocaleString()}</text>
+        </g>
+        <g className="lf-sink lf-sink--bad">
+          <rect x={900} y={410} width={130} height={62} rx={10} />
+          <text x={965} y={432} className="lf-map__label" textAnchor="middle">Wrong direction</text>
+          <text x={965} y={460} className="lf-map__count" textAnchor="middle">{(folders.wrong_direction ?? 0).toLocaleString()}</text>
         </g>
         <g className="lf-sink lf-sink--ok">
           <rect x={1110} y={169} width={80} height={62} rx={10} />
@@ -473,7 +480,7 @@ function SpeedBars({ history, minutes, unit }) {
 // ---------------------------------------------------------------- folders as they are read
 const SENT_TO = {
   needs_trip: ["to trip", "done"], trip_running: ["to trip", "done"], done: ["trip made", "done"],
-  needs_llm: ["to LLM", "llm"], llm_running: ["to LLM", "llm"], manual: ["manual review", "manual"], discard: ["discarded", "none"], failed: ["failed", "failed"],
+  needs_llm: ["to LLM", "llm"], llm_running: ["to LLM", "llm"], manual: ["manual review", "manual"], discard: ["discarded", "none"], wrong_direction: ["wrong direction", "failed"], failed: ["failed", "failed"],
 };
 
 // sure: the confidence from which a plate goes straight to trip (the OCR stage's setting)

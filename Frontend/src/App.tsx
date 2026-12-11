@@ -51,6 +51,7 @@ const NAV = [
   { to: "/tickets/llm", label: "LLM", sub: true },
   { to: "/tickets/manual", label: "Manual review", sub: true },
   { to: "/tickets/discard", label: "Discarded", sub: true },
+  { to: "/tickets/wrong_direction", label: "Wrong direction", sub: true },
   { to: "/tickets/failed", label: "Failed", sub: true },
   { to: "/pipeline", label: "Pipeline", icon: "flow" },
   { to: "/flow", label: "Live flow", icon: "pulse" },

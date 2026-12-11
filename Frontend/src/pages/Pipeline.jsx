@@ -14,7 +14,7 @@ const HISTORY = 60;           // samples kept per stage for the trend line (2 mi
 const FOLDER_STAGES = [
   ["reading", "Being read"], ["needs_llm", "Waiting for LLM"], ["llm_running", "LLM working"],
   ["needs_trip", "Waiting for trip"], ["trip_running", "Trip being made"], ["manual", "Manual review"],
-  ["discard", "Discarded"], ["done", "Done"], ["failed", "Failed"],
+  ["discard", "Discarded"], ["wrong_direction", "Wrong direction"], ["done", "Done"], ["failed", "Failed"],
 ];
 
 const SETTING_LABELS = {

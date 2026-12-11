@@ -167,6 +167,7 @@ class IntakeFolder(models.Model):
       needs_trip    the plate is decided; a trip must be created
       trip_running  a trip bot is working on it
       manual        a person must check it on the Review page
+      wrong_direction   the camera file says the car drove the wrong way for this gate (see WrongDirection)
       done          trip created
       failed        it kept failing and was given up
     """
@@ -181,6 +182,7 @@ class IntakeFolder(models.Model):
         DONE = "done", "Done"
         FAILED = "failed", "Failed"
         DISCARD = "discard", "Discarded"
+        WRONG_DIRECTION = "wrong_direction", "Wrong direction"
 
     class Accuracy(models.TextChoices):
         LOW = "low", "Low accuracy"
@@ -191,7 +193,7 @@ class IntakeFolder(models.Model):
     source = models.CharField(max_length=100, db_index=True)  # which configured source it came from
     accuracy = models.CharField(max_length=4, choices=Accuracy.choices)
     priority = models.PositiveSmallIntegerField(db_index=True)  # lower = first (low accuracy before high)
-    stage = models.CharField(max_length=12, choices=Stage.choices, default=Stage.READING, db_index=True)
+    stage = models.CharField(max_length=16, choices=Stage.choices, default=Stage.READING, db_index=True)
     # queue bookkeeping, used while an LLM or trip bot holds the folder
     taken_by = models.CharField(max_length=50, blank=True)
     taken_at = models.DateTimeField(null=True, blank=True)
@@ -199,9 +201,13 @@ class IntakeFolder(models.Model):
     last_error = models.TextField(blank=True)
     failed_in = models.CharField(max_length=12, blank=True)       # stage it failed in (for "Retry")
     route_reason = models.CharField(max_length=255, blank=True)   # why it went to trip / llm / manual
-    # where the OCR decision sent it: trip / llm / manual / discard. Kept when the folder moves on
-    # (an "llm" folder may be done by now), so "which folders went where" can still be listed.
-    ocr_route = models.CharField(max_length=8, blank=True, db_index=True)
+    # where the OCR decision sent it: trip / llm / manual / discard / wrong_direction. Kept when the folder
+    # moves on (an "llm" folder may be done by now), so "which folders went where" can still be listed.
+    ocr_route = models.CharField(max_length=16, blank=True, db_index=True)
+    # from the folder's .json file (correction.direction, correction.is_exit). Both stay empty when the
+    # file has no direction: such a folder is never checked for its direction.
+    direction = models.CharField(max_length=32, blank=True, db_index=True)   # e.g. "reverse", "forward"
+    is_exit = models.BooleanField(null=True, blank=True)                     # True = exit gate, False = entry gate
     # OCR result of the folder: the highest-confidence plate any of its images gave
     plate_number = models.CharField(max_length=32, blank=True, db_index=True)
     plate_code = models.CharField(max_length=32, blank=True, db_index=True)
@@ -435,6 +441,33 @@ class Trip(models.Model):
 
     def __str__(self):
         return f"{self.folder_id} {self.plate_number or '-'} ({self.plate_source}, {self.accuracy} accuracy)"
+
+
+class WrongDirection(models.Model):
+    """A folder whose car drove the wrong way for its gate. Only folders whose .json file HAS a direction
+    are checked: at an exit gate (is_exit 1) the direction must be reverse / moving away / rear, at an
+    entry gate (is_exit 0) forward / approaching / front. Anything else gets a row here, and the folder
+    stops at stage wrong_direction instead of going to trip, LLM or manual. One row per folder."""
+    folder = models.OneToOneField(IntakeFolder, on_delete=models.CASCADE, related_name="wrong_direction")
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)   # when the folder was stopped
+    accuracy = models.CharField(max_length=4, choices=IntakeFolder.Accuracy.choices, db_index=True)   # low / high
+    # what the camera file said, and what would have been right for this gate
+    direction = models.CharField(max_length=32, db_index=True)      # as written in the file, e.g. "reverse"
+    is_exit = models.BooleanField(db_index=True)                    # True = exit gate, False = entry gate
+    expected = models.CharField(max_length=100, blank=True)         # e.g. "forward, approaching, front"
+    # the plate OCR had read (empty when the folder was stopped before OCR, or no plate was found)
+    plate_number = models.CharField(max_length=32, blank=True, db_index=True)
+    plate_code = models.CharField(max_length=32, blank=True)
+    plate_city = models.CharField(max_length=32, blank=True)
+    confidence = models.FloatField(null=True, blank=True)
+    came_from = models.CharField(max_length=255, blank=True)        # the reason text shown for the folder
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        gate = "exit" if self.is_exit else "entry"
+        return f"{self.folder_id} {self.direction} at an {gate} gate ({self.plate_number or '-'})"
 
 
 class OcrCall(models.Model):

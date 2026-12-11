@@ -237,7 +237,7 @@ class PipelineHistoryTests(APITestCase):
         self.assertIsNone(data["stages"]["llm"]["oldest_waiting_seconds"])
         self.assertEqual(data["ocr"], {"sample": 1, "avg_ms": 400, "slowest_ms": 400, "retried": 1, "no_plate": 0,
                                        "avg_confidence": 0.97})
-        self.assertEqual(data["routed_last_minute"], {"trip": 1, "llm": 0, "manual": 0, "discard": 0})
+        self.assertEqual(data["routed_last_minute"], {"trip": 1, "llm": 0, "manual": 0, "discard": 0, "wrong_direction": 0})
         self.assertEqual(data["recent"][0]["plate"], "R87728")
 
     def test_routes_lists_each_way_apart_and_keeps_a_folder_after_it_moves_on(self):
@@ -249,7 +249,7 @@ class PipelineHistoryTests(APITestCase):
                                         stage=stage, ocr_route=route, plate_number=f"87{n}", confidence=0.7,
                                         read_at=now, image_count=2)
         data = self.client.get("/api/pipeline/routes/?route=llm").json()
-        self.assertEqual(data["counts"], {"trip": 1, "llm": 2, "manual": 0, "discard": 1})
+        self.assertEqual(data["counts"], {"trip": 1, "llm": 2, "manual": 0, "discard": 1, "wrong_direction": 0})
         self.assertEqual({f["name"]: f["stage"] for f in data["results"]}, {"car_1": "done", "car_2": "needs_llm"})
         self.assertEqual(data["limits"], {"trip": 0.95, "llm": 0.79, "manual": 0.4})
         self.assertEqual(self.client.get("/api/pipeline/routes/?route=llm&q=872").json()["count"], 1)

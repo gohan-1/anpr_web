@@ -185,7 +185,8 @@ def pipeline_routes(request):
     newest first, 50 a page, with how many went each way."""
     route = request.query_params.get("route", "trip")
     if route not in stage_queue.OCR_ROUTES.values():
-        return Response({"detail": "route must be trip, llm, manual or discard."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"detail": "route must be one of: " + ", ".join(stage_queue.OCR_ROUTES.values()) + "."},
+                        status=status.HTTP_400_BAD_REQUEST)
     try:
         page = int(request.query_params.get("page", 1))
     except ValueError:

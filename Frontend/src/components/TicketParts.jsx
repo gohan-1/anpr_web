@@ -1,11 +1,12 @@
 import Plate from "./Plate.jsx";
 
-// Shared by the ticket pages: the five types, and how a plate is shown everywhere.
+// Shared by the ticket pages: the six types, and how a plate is shown everywhere.
 export const TYPES = [
   { key: "trip", label: "Trip", about: "A trip was made. The plate came from OCR, the LLM or a person." },
   { key: "llm", label: "LLM", about: "OCR was not sure enough, so the LLM was asked." },
   { key: "manual", label: "Manual review", about: "A person has to decide, or has decided." },
   { key: "discard", label: "Discarded", about: "No plate, or a confidence too low to use." },
+  { key: "wrong_direction", label: "Wrong direction", about: "The car drove the wrong way for its gate." },
   { key: "failed", label: "Failed", about: "A stage gave up on it after its retries." },
 ];
 export const typeOf = (key) => TYPES.find((t) => t.key === key);

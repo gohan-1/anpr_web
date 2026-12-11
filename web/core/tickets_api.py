@@ -1,4 +1,4 @@
-"""API of the ticket pages: every folder by what happened to it (trip, llm, manual, discard, failed)."""
+"""API of the ticket pages: every folder by what happened to it (trip, llm, manual, discard, wrong direction, failed)."""
 from pathlib import Path
 
 from django.http import FileResponse, Http404

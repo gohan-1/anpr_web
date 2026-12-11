@@ -107,6 +107,16 @@ stages:                         # (Pipeline page) = can also be changed live the
     publish: true               # or env ANPR_TRIP_PUBLISH=1/0. true = every folder that arrives at trip creation
                                 # is sent to kafka.topics.trip; false = only saved in the database (table Trip)
 
+# ---------------------------------------------------------------- direction check (wrong way through a gate)
+# Each folder's .json file may say how the car drove ("direction") and at which gate ("is_exit": 1 = exit,
+# 0 = entry). A folder WITH a direction is checked: the word must be in the list of its gate, or the
+# folder goes to "Wrong direction" (table WrongDirection). A folder without a direction is never checked.
+# Capital letters and extra spaces do not matter. Add a word here when the camera system uses a new one.
+direction_check:
+  enabled: true                 # or env ANPR_DIRECTION_CHECK=1/0. false = no folder is checked
+  exit_words: [reverse, moving away, rear]        # right at an EXIT gate  (is_exit: 1)
+  entry_words: [forward, approaching, front]      # right at an ENTRY gate (is_exit: 0)
+
 # ---------------------------------------------------------------- the mock LLM service (make llm-mock)
 # Stands in for the real LLM service until it exists. It is NOT part of the pipeline: stop it and
 # start the real service on the same two topics, nothing else changes.

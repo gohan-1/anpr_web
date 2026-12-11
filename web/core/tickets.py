@@ -5,6 +5,7 @@ The ticket pages: every folder ("ticket") by what happened to it, one page per t
     llm       OCR sent it to the LLM        (ocr_route = llm)
     manual    it came to manual review      (it has a ManualEntry row; from OCR or after the LLM)
     discard   OCR discarded it              (ocr_route = discard)
+    wrong_direction   the car drove the wrong way for its gate   (it has a WrongDirection row)
     failed    it failed and was given up    (stage = failed)
 
 The types tell WHAT HAPPENED, so a ticket can be on two pages: a folder the LLM read is on the LLM
@@ -23,7 +24,7 @@ from django.db.models import Count, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
-from .models import IntakeFolder, IntakeImage, LlmCall, ManualEntry, Trip
+from .models import IntakeFolder, IntakeImage, LlmCall, ManualEntry, Trip, WrongDirection
 
 PAGE_SIZE = 50
 DAYS = 14
@@ -32,6 +33,7 @@ TYPES = {
     "llm": "LLM",
     "manual": "Manual review",
     "discard": "Discarded",
+    "wrong_direction": "Wrong direction",
     "failed": "Failed",
 }
 # type -> (the rows of that page, the date a row is counted on, how to reach the folder from a row)
@@ -48,6 +50,8 @@ def _rows(kind: str):
         return IntakeFolder.objects.filter(ocr_route="llm"), "read_at", ""
     if kind == "discard":
         return IntakeFolder.objects.filter(ocr_route="discard"), "read_at", ""
+    if kind == "wrong_direction":
+        return WrongDirection.objects.select_related("folder"), "created_at", "folder__"
     if kind == "failed":
         return IntakeFolder.objects.filter(stage="failed"), "discovered_at", ""
     raise ValueError("type must be one of: " + ", ".join(TYPES) + ".")
@@ -75,6 +79,11 @@ SUBS = {
     "discard": {
         "no_plate": ("No plate found", Q(plate_number="")),
         "low": ("Confidence too low", ~Q(plate_number="")),
+    },
+    "wrong_direction": {
+        "exit": ("At an exit gate", Q(is_exit=True)),
+        "entry": ("At an entry gate", Q(is_exit=False)),
+        "no_plate": ("No plate read", Q(plate_number="")),
     },
     "failed": {
         "llm": ("Failed in the LLM", Q(failed_in="llm")),
@@ -148,6 +157,11 @@ def _row(kind: str, row) -> dict:
                 "asked_at": folder.llm_asked_at, "answered_at": folder.llm_answered_at, "outcome": outcome}
     if kind == "discard":
         return {**base, "key": f"discard-{folder.id}", "at": folder.read_at, "reason": folder.route_reason}
+    if kind == "wrong_direction":
+        return {**base, "key": f"wrong-direction-{row.id}", "at": row.created_at, "reason": row.came_from,
+                "direction": row.direction, "is_exit": row.is_exit, "gate": "exit" if row.is_exit else "entry",
+                "expected": row.expected,
+                "plate": _plate(row.plate_code, row.plate_number, row.plate_city, row.confidence)}
     return {**base, "key": f"failed-{folder.id}", "at": folder.discovered_at, "failed_in": folder.failed_in,
             "error": folder.last_error, "attempts": folder.attempts}
 
@@ -205,8 +219,10 @@ def detail(folder_id: int) -> dict:
                  for c in LlmCall.objects.filter(folder=folder).order_by("asked_at")]
     visits = [_row("manual", m) for m in ManualEntry.objects.filter(folder=folder).select_related("folder").order_by("created_at")]
     trip = Trip.objects.filter(folder=folder).select_related("folder").first()
+    wrong = WrongDirection.objects.filter(folder=folder).select_related("folder").first()
     types = [kind for kind, on in (("trip", trip is not None), ("llm", folder.ocr_route == "llm"), ("manual", bool(visits)),
-                                   ("discard", folder.ocr_route == "discard"), ("failed", folder.stage == "failed")) if on]
+                                   ("discard", folder.ocr_route == "discard"), ("wrong_direction", wrong is not None),
+                                   ("failed", folder.stage == "failed")) if on]
     # what happened, in order
     events = [(folder.discovered_at, "Registered", f"{folder.image_count} images, {folder.get_accuracy_display().lower()}"),
               (folder.read_at, "OCR finished", folder.route_reason or "all images read")]
@@ -226,6 +242,9 @@ def detail(folder_id: int) -> dict:
                        + f", {trip.get_plate_source_display().lower()}"))
         if trip.sent_at:
             events.append((trip.sent_at, "Trip sent", trip.sent_to))
+    if wrong:
+        events.append((wrong.created_at, "Stopped: wrong direction",
+                       f'"{wrong.direction}" at an {"exit" if wrong.is_exit else "entry"} gate, right there: {wrong.expected}'))
     if folder.stage == "failed":
         events.append((folder.finished_at or folder.taken_at, f"Failed in {folder.failed_in or 'a stage'}", folder.last_error))
     timeline = [{"at": at, "what": what, "note": note or ""} for at, what, note in events if at]
@@ -237,6 +256,9 @@ def detail(folder_id: int) -> dict:
         "ocr": _plate(folder.plate_code, folder.plate_number, folder.plate_city, folder.confidence),
         "llm": _plate(folder.llm_plate_code, folder.llm_plate_number, folder.llm_plate_city, folder.llm_confidence),
         "trip": _row("trip", trip) if trip else None,
+        # from the folder's .json file; empty when the file has no direction (then it is not checked)
+        "direction": folder.direction, "is_exit": folder.is_exit,
+        "wrong_direction": _row("wrong_direction", wrong) if wrong else None,
         "failed_in": folder.failed_in, "error": folder.last_error,
         "images": images, "llm_calls": llm_calls, "manual": visits, "timeline": timeline,
     }

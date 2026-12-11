@@ -68,6 +68,11 @@ export default function TicketDetail() {
             <div><dt>Came from</dt><dd>{data.source || "–"}</dd></div>
             <div><dt>OCR sent it to</dt><dd>{data.route ? <TypeChip type={data.route} /> : "not decided yet"}</dd></div>
             <div><dt>Why</dt><dd className="small">{data.reason || "–"}</dd></div>
+            <div><dt>Direction</dt><dd>{data.direction
+              ? <>{data.direction} at an {data.is_exit ? "exit" : "entry"} gate{" "}
+                  {data.wrong_direction ? <span className="chip chip--failed">Wrong direction</span> : <span className="chip chip--done">Right</span>}</>
+              : <span className="muted">Not in the camera file, not checked</span>}</dd></div>
+            {data.wrong_direction && <div><dt>Right at this gate</dt><dd className="small">{data.wrong_direction.expected}</dd></div>}
           </dl>
           {data.llm_calls.length > 0 && (
             <>

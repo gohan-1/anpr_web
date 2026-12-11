@@ -36,6 +36,12 @@ const COLUMNS = {
     ["Best read", (r) => <PlateCell plate={r.ocr} empty="No plate found" />],
     ["Why", (r) => <span className="small">{r.reason || "–"}</span>],
   ],
+  wrong_direction: [
+    ["Direction", (r) => <span className="chip chip--failed">{r.direction}</span>],
+    ["Gate", (r) => <span className="chip">{r.gate === "exit" ? "Exit" : "Entry"}</span>],
+    ["Right at this gate", (r) => <span className="small">{r.expected || "–"}</span>],
+    ["Plate read", (r) => <PlateCell plate={r.plate} empty="No plate found" />],
+  ],
   failed: [
     ["Failed in", (r) => <span className="chip chip--failed">{r.failed_in || "unknown"}</span>],
     ["Error", (r) => <span className="small tk-error">{r.error || "–"}</span>],
@@ -43,7 +49,7 @@ const COLUMNS = {
     ["Last read", (r) => <PlateCell plate={r.ocr} />],
   ],
 };
-const WHEN = { trip: "Trip made", llm: "Read", manual: "Arrived", discard: "Read", failed: "Registered" };
+const WHEN = { trip: "Trip made", llm: "Read", manual: "Arrived", discard: "Read", wrong_direction: "Stopped", failed: "Registered" };
 
 export default function TicketList() {
   const { type } = useParams();

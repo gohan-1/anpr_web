@@ -166,3 +166,58 @@ def test_the_folders_json_file_is_not_an_image():
     assert set(rows) == {"car_1", "car_2", "car_3"}                # a broken or missing .json never blocks a folder
     assert not IntakeImage.objects.filter(file_name__endswith=".json").exists()     # never sent to OCR
     assert rows["car_1"].image_count == 2
+
+
+# ---------------------------------------------------------------- direction (from the folder's .json file)
+@pytest.mark.parametrize("content, expected", [
+    ({"correction": {"direction": "reverse", "is_exit": 0}}, ("reverse", False)),
+    ({"correction": {"direction": " Moving  Away ", "is_exit": 1}}, ("moving away", True)),
+    ({"direction": "forward", "is_exit": "1"}, ("forward", True)),            # not inside "correction"
+    ({"correction": {"direction": None, "is_exit": 1}}, ("", None)),          # no direction: not checked
+    ({"correction": {"direction": "N/A", "is_exit": 0}}, ("", None)),
+    ({"correction": {"direction": "", "is_exit": 0}}, ("", None)),
+    ({"correction": {"direction": "reverse"}}, ("", None)),                   # gate unknown: cannot be checked
+    ({"correction": {"is_exit": 1}}, ("", None)),
+    (None, ("", None)),                                                       # no file, or not valid JSON
+    (["a list"], ("", None)),
+])
+def test_read_direction(content, expected):
+    from pipeline.direction import read_direction
+    assert read_direction(content) == expected
+
+
+def test_scan_saves_the_direction_of_the_json_file():
+    import json
+    with_direction, without = make_folder(LOW, "car_1"), make_folder(LOW, "car_2")
+    (with_direction / "car_1.json").write_text(json.dumps({"correction": {"direction": "reverse", "is_exit": 1}}))
+    (without / "car_2.json").write_text(json.dumps({"correction": {"direction": None, "is_exit": 1}}))
+    make_folder(LOW, "car_3")                                                 # no .json file at all
+    scan()
+    saved = {f.name: (f.direction, f.is_exit) for f in IntakeFolder.objects.all()}
+    assert saved == {"car_1": ("reverse", True), "car_2": ("", None), "car_3": ("", None)}
+
+
+@pytest.mark.parametrize("direction, is_exit, verdict", [
+    ("reverse", True, True), ("moving away", True, True), ("rear", True, True),          # exit gate: right
+    ("forward", False, True), ("approaching", False, True), ("front", False, True),      # entry gate: right
+    ("forward", True, False), ("approaching", True, False), ("front", True, False),      # exit gate: wrong
+    ("reverse", False, False), ("moving away", False, False), ("rear", False, False),    # entry gate: wrong
+    ("sideways", True, False), ("sideways", False, False),                               # any other word: wrong
+    (" Moving  AWAY ", True, True),                                                      # letters and spaces
+    ("", True, None), ("", None, None), ("reverse", None, None),                         # not checked
+])
+def test_check_direction(direction, is_exit, verdict):
+    from pipeline.direction import check_direction
+    assert check_direction(direction, is_exit)[0] is verdict
+
+
+def test_check_direction_names_what_was_expected_and_follows_the_settings(monkeypatch):
+    from pipeline.direction import check_direction
+    assert check_direction("reverse", False) == (False, "forward, approaching, front")
+    assert check_direction("forward", True) == (False, "reverse, moving away, rear")
+    own = {"direction_check": {"enabled": True, "exit_words": ["Out"], "entry_words": ["in"]}}
+    assert check_direction("out", True, own) == (True, "out")                 # the words come from the settings
+    assert check_direction("reverse", True, own) == (False, "out")
+    assert check_direction("reverse", False, {"direction_check": {"enabled": False}}) == (None, "")   # switched off
+    monkeypatch.setenv("ANPR_DIRECTION_CHECK", "0")                           # the env file wins
+    assert check_direction("reverse", False) == (None, "")

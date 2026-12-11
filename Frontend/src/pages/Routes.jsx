@@ -4,7 +4,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../api.js";
 import Plate from "../components/Plate.jsx";
 
-// After OCR every folder is sent one of four ways. This page keeps them apart: one section
+// After OCR every folder is sent one of five ways. This page keeps them apart: one section
 // per way, each with its own list. A folder stays in its section when it moves on
 // (a folder sent to the LLM is still listed under "To the LLM" after its trip is made).
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -13,6 +13,7 @@ const SECTIONS = [
   { key: "llm", label: "To the LLM", rule: (l) => `Plate confidence ${pct(l.llm)} to below ${pct(l.trip)}` },
   { key: "manual", label: "Manual review", rule: (l) => `Plate confidence ${pct(l.manual)} to below ${pct(l.llm)}, or the OCR API gave no answer` },
   { key: "discard", label: "Discarded", rule: (l) => `Plate confidence below ${pct(l.manual)}, or no plate found` },
+  { key: "wrong_direction", label: "Wrong direction", rule: () => "The camera file says the car drove the wrong way for its gate" },
 ];
 
 export default function RoutesPage() {
@@ -52,7 +53,7 @@ export default function RoutesPage() {
   return (
     <div className="rt">
       <h1>Where folders went</h1>
-      <p className="muted">After OCR, a folder goes one of four ways. The decision is based only on the plate confidence (plate_conf) of its best plate, not on the general confidence. Pick a section to see its folders.</p>
+      <p className="muted">After OCR, a folder goes one of five ways. A car that drove the wrong way for its gate is stopped first. For all others the decision is based only on the plate confidence (plate_conf) of its best plate, not on the general confidence. Pick a section to see its folders.</p>
 
       {error && <p className="error">{error.message}</p>}
 
