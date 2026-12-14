@@ -19,6 +19,40 @@ export function TypeChip({ type }) {
   return <span className={`tk-type rt--${type}`}><i className="rt-dot" aria-hidden="true" />{t?.label ?? type}</span>;
 }
 
+// How many folders have a direction in their camera file, and what the check said about them.
+export function DirectionNumbers({ numbers }) {
+  if (!numbers) return null;
+  const of = (part, whole) => (whole ? `${pct(part / whole)} of ${n(whole)}` : "");
+  return (
+    <section className="panel">
+      <h2>Direction in the camera file</h2>
+      <p className="muted small">Only folders whose file names a direction are checked. The others go on without a check.</p>
+      <div className="statrow statrow--4">
+        <div className="stat"><span className="stat__value">{n(numbers.with_direction)}</span><span className="stat__label">Have a direction</span>
+          <span className="stat__hint">{of(numbers.with_direction, numbers.folders)} folders</span></div>
+        <div className="stat"><span className="stat__value">{n(numbers.without_direction)}</span><span className="stat__label">Have no direction</span>
+          <span className="stat__hint">{of(numbers.without_direction, numbers.folders)} folders</span></div>
+        <div className="stat"><span className="stat__value">{n(numbers.right)}</span><span className="stat__label">Right direction</span>
+          <span className="stat__hint">{of(numbers.right, numbers.with_direction)} with a direction</span></div>
+        <div className="stat"><span className="stat__value">{n(numbers.wrong)}</span><span className="stat__label">Wrong direction</span>
+          <span className="stat__hint">{of(numbers.wrong, numbers.with_direction)} with a direction</span></div>
+      </div>
+      {numbers.waiting > 0 && <p className="muted small">{n(numbers.waiting)} more with a direction are still being read and are not checked yet.</p>}
+    </section>
+  );
+}
+
+// Where the pictures were taken: the site, then its gate and camera in small letters below.
+export function SiteCell({ site }) {
+  if (!site || !(site.location || site.entrance || site.camera_ip)) return <span className="muted">–</span>;
+  return (
+    <span className="tk-site">
+      <span>{site.location || "–"}</span>
+      <span className="muted small">{[site.entrance, site.camera_ip && `camera ${site.camera_ip}`].filter(Boolean).join(" · ") || "–"}</span>
+    </span>
+  );
+}
+
 // A plate as three parts, always in the same order: code, number, country. Then how sure the reader was.
 export function PlateCell({ plate, size = "sm", empty = "No plate" }) {
   if (!plate || !plate.number) return <span className="muted">{empty}</span>;

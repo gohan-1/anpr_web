@@ -813,6 +813,8 @@ tr.is-open td { background: #F6F7F5; }
 .tk-timeline__when { font-size: .8rem; color: var(--muted); }
 .tk-timeline__what { font-weight: 600; }
 .tk-facts { margin: 0; display: flex; flex-direction: column; gap: .6rem; }
+.tk-facts--row { flex-direction: row; flex-wrap: wrap; gap: .8rem 2rem; }
+.tk-site { display: flex; flex-direction: column; gap: .1rem; min-width: 11rem; }
 .tk-facts dt { font-size: .8rem; color: var(--muted); }
 .tk-facts dd { margin: 0; word-break: break-word; }
 @media (max-width: 900px) { .tk-two { grid-template-columns: 1fr; } }

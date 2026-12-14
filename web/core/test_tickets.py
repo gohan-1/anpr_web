@@ -68,6 +68,15 @@ class TicketTests(TestCase):
         self.assertEqual(self.names("wrong_direction", sub="entry"), ["wrong"])
         self.assertEqual(self.names("wrong_direction", sub="exit"), [])
         self.assertEqual(self.names("wrong_direction", search="8772"), ["wrong"])
+        IntakeFolder.objects.filter(pk=self.sure.pk).update(location="Mazaya Center", entrance="5655-Gate3 Entry1",
+                                                            camera_ip="192.168.179.11", is_exit=False)
+        self.assertEqual(self.names("trip", search="mazaya"), ["sure"])            # the location
+        self.assertEqual(self.names("trip", search="gate3"), ["sure"])             # the gate
+        self.assertEqual(self.names("trip", search="179.11"), ["sure"])            # the camera
+        site = tickets.listing("trip", search="mazaya")["results"][0]["site"]
+        self.assertEqual((site["location"], site["entrance"], site["camera_ip"], site["gate"]),
+                         ("Mazaya Center", "5655-Gate3 Entry1", "192.168.179.11", "entry"))
+        self.assertEqual(tickets.detail(self.sure.id)["site"]["location"], "Mazaya Center")
         self.assertEqual(self.names("trip", search="87729"), ["asked"])            # the final plate
         self.assertEqual(self.names("manual", search="unsu"), ["unsure"])          # the folder name
         today = str(timezone.localdate())
@@ -107,6 +116,29 @@ class TicketTests(TestCase):
         self.assertEqual(client.get("/api/tickets/trip/?sub=nonsense").status_code, 400)
         self.assertEqual(client.get(f"/api/tickets/folder/{self.sure.id}/").json()["name"], "sure")
         self.assertEqual(client.get("/api/tickets/folder/999999/").status_code, 404)
+
+
+class DirectionNumbersTests(TestCase):
+    def test_how_many_have_a_direction_and_what_the_check_said(self):
+        for n in range(3):
+            folder(f"none_{n}", "trip", "done")                                            # no direction in the file
+        folder("right", "trip", "done", direction="reverse", is_exit=True)
+        folder("reading", "", "reading", direction="forward", is_exit=False)               # OCR not through yet
+        for n in range(2):
+            f = folder(f"wrong_{n}", "wrong_direction", "wrong_direction", direction="reverse", is_exit=False)
+            WrongDirection.objects.create(folder=f, accuracy="high", direction="reverse", is_exit=False)
+        numbers = tickets.direction_numbers()
+        self.assertEqual({k: numbers[k] for k in ("folders", "with_direction", "without_direction", "right", "wrong", "waiting")},
+                         {"folders": 7, "with_direction": 4, "without_direction": 3, "right": 1, "wrong": 2, "waiting": 1})
+        self.assertEqual((numbers["with_direction_share"], numbers["wrong_share"]), (round(4 / 7, 4), 0.5))
+        self.assertEqual(tickets.overview()["direction"], numbers)
+        self.assertEqual(tickets.listing("wrong_direction")["direction"], numbers)
+        self.assertNotIn("direction", tickets.listing("trip"))
+
+    def test_no_folders_gives_zeros_and_no_shares(self):
+        numbers = tickets.direction_numbers()
+        self.assertEqual((numbers["folders"], numbers["with_direction"], numbers["with_direction_share"], numbers["wrong_share"]),
+                         (0, 0, None, None))
 
 
 class WrongDirectionTicketTests(TestCase):

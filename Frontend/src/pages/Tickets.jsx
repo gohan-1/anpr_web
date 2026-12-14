@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api.js";
-import { TYPES, n } from "../components/TicketParts.jsx";
+import { DirectionNumbers, TYPES, n } from "../components/TicketParts.jsx";
 
 // The start page of the tickets: one card per type. Each card opens that type's own page.
 const shortDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric" });
@@ -58,6 +58,7 @@ export default function Tickets() {
           );
         })}
       </div>
+      <DirectionNumbers numbers={data.direction} />
       <p className="muted small">The groups tell what happened, so a ticket can be in two: one the LLM read is under LLM and also under Trip (the LLM was sure) or Manual review (it was not).</p>
     </div>
   );

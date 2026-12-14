@@ -31,7 +31,7 @@ def ticket_overview(request):
     tags=["Tickets"], operation_id="tickets_list_of_type", summary="One page of one ticket type, newest first, 50 a page",
     description="`numbers.subs` are the type's sub-filters with their counts; pass one as `sub`.",
     parameters=[TYPE, OpenApiParameter("sub", str, description="A sub-filter of the type, e.g. open (manual), unsent (trip)"),
-                OpenApiParameter("q", str, description="Part of a folder name or plate number"),
+                OpenApiParameter("q", str, description="Part of a folder name, plate number, location, gate or camera"),
                 OpenApiParameter("from", str, description="First day, 2026-12-09"),
                 OpenApiParameter("to", str, description="Last day, 2026-12-09"),
                 OpenApiParameter("page", int, description="Page number, from 1")],

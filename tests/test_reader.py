@@ -173,11 +173,11 @@ def test_the_folders_json_file_is_not_an_image():
     ({"correction": {"direction": "reverse", "is_exit": 0}}, ("reverse", False)),
     ({"correction": {"direction": " Moving  Away ", "is_exit": 1}}, ("moving away", True)),
     ({"direction": "forward", "is_exit": "1"}, ("forward", True)),            # not inside "correction"
-    ({"correction": {"direction": None, "is_exit": 1}}, ("", None)),          # no direction: not checked
-    ({"correction": {"direction": "N/A", "is_exit": 0}}, ("", None)),
-    ({"correction": {"direction": "", "is_exit": 0}}, ("", None)),
+    ({"correction": {"direction": None, "is_exit": 1}}, ("", True)),          # no direction: not checked,
+    ({"correction": {"direction": "N/A", "is_exit": 0}}, ("", False)),        # the gate is still known
+    ({"correction": {"direction": "", "is_exit": 0}}, ("", False)),
     ({"correction": {"direction": "reverse"}}, ("", None)),                   # gate unknown: cannot be checked
-    ({"correction": {"is_exit": 1}}, ("", None)),
+    ({"correction": {"is_exit": 1}}, ("", True)),
     (None, ("", None)),                                                       # no file, or not valid JSON
     (["a list"], ("", None)),
 ])
@@ -194,7 +194,7 @@ def test_scan_saves_the_direction_of_the_json_file():
     make_folder(LOW, "car_3")                                                 # no .json file at all
     scan()
     saved = {f.name: (f.direction, f.is_exit) for f in IntakeFolder.objects.all()}
-    assert saved == {"car_1": ("reverse", True), "car_2": ("", None), "car_3": ("", None)}
+    assert saved == {"car_1": ("reverse", True), "car_2": ("", True), "car_3": ("", None)}
 
 
 @pytest.mark.parametrize("direction, is_exit, verdict", [
@@ -221,3 +221,40 @@ def test_check_direction_names_what_was_expected_and_follows_the_settings(monkey
     assert check_direction("reverse", False, {"direction_check": {"enabled": False}}) == (None, "")   # switched off
     monkeypatch.setenv("ANPR_DIRECTION_CHECK", "0")                           # the env file wins
     assert check_direction("reverse", False) == (None, "")
+
+
+# ---------------------------------------------------------------- location, gate, camera (from the .json file)
+SITE_FILE = {"correction": {"anpr": {"camer_ip": "192.168.179.11"}, "location": "Mazaya  Center", "location_id": 173,
+                            "entrance_Name": "5655-Gate3 Entry1", "access_point_id": "5655",
+                            "event_datetime": "2026-11-11 08:01:29", "direction": None, "is_exit": 0}}
+SITE = {"location": "Mazaya Center", "location_id": "173", "entrance": "5655-Gate3 Entry1", "access_point_id": "5655",
+        "camera_ip": "192.168.179.11", "event_time": "2026-11-11 08:01:29"}
+NO_SITE = {name: "" for name in SITE}
+
+
+def test_read_site():
+    from pipeline.direction import read_site
+    assert read_site(SITE_FILE) == SITE
+    assert read_site({"correction": {"location": "Al Bandar", "anpr": None}}) == {**NO_SITE, "location": "Al Bandar"}
+    assert read_site(None) == NO_SITE and read_site(["a list"]) == NO_SITE and read_site({}) == NO_SITE
+
+
+def test_scan_saves_where_the_pictures_were_taken():
+    import json
+    (make_folder(LOW, "car_1") / "car_1.json").write_text(json.dumps(SITE_FILE))
+    make_folder(LOW, "car_2")                                                 # no .json file
+    scan()
+    saved = {f.name: {name: getattr(f, name) for name in SITE} for f in IntakeFolder.objects.all()}
+    assert saved == {"car_1": SITE, "car_2": NO_SITE}
+    assert IntakeFolder.objects.get(name="car_1").is_exit is False            # the gate, also without a direction
+
+
+def test_fill_site_details_fills_old_folders_from_disk():
+    import json
+    (make_folder(LOW, "car_1") / "car_1.json").write_text(json.dumps(SITE_FILE))
+    make_folder(LOW, "car_2")
+    scan()
+    IntakeFolder.objects.update(**NO_SITE)                                    # as if registered before the fields existed
+    call_command("fill_site_details", verbosity=0)
+    assert {name: getattr(IntakeFolder.objects.get(name="car_1"), name) for name in SITE} == SITE
+    assert IntakeFolder.objects.get(name="car_2").location == ""

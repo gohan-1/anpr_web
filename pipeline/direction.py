@@ -6,7 +6,8 @@ The driving direction of a folder's car, from the folder's .json file (the camer
     direction   how the car drove past the camera: "reverse", "forward", ... or null (not known)
     is_exit     1 = the camera is at an exit gate, 0 = at an entry gate
 
-read_direction()   only READS the two values. A folder whose file has no direction gets ("", None)
+read_site()        where and when the pictures were taken (location, gate, camera): see below.
+read_direction()   only READS the two values. A folder whose file has no direction gets "" for it
                    and is never checked for its direction.
 check_direction()  the rule (the words are in config/settings.yaml, block direction_check):
 
@@ -31,18 +32,18 @@ NO_DIRECTION = {"", "n/a", "na", "none", "null", "unknown", "-"}     # written i
 
 def read_direction(camera_json) -> tuple[str, bool | None]:
     """(direction, is_exit) from the content of a folder's .json file.
-    ("", None) when there is no file, no direction, or is_exit is not 0 or 1."""
+    direction is "" when the file has none (the folder is then not checked); the gate is still given,
+    so a ticket can show "entry" or "exit". is_exit is None when the file does not say 0 or 1: a
+    direction without a known gate cannot be checked, so it is dropped too. No file: ("", None)."""
     if not isinstance(camera_json, dict):
         return "", None
     inner = camera_json.get("correction")
     data = inner if isinstance(inner, dict) else camera_json          # the values sit inside "correction"
+    is_exit = {"0": False, "1": True, "false": False, "true": True}.get(str(data.get("is_exit")).strip().lower())
     direction = data.get("direction")
     direction = " ".join(direction.split()).lower() if isinstance(direction, str) else ""
-    if direction in NO_DIRECTION:
-        return "", None
-    is_exit = {"0": False, "1": True, "false": False, "true": True}.get(str(data.get("is_exit")).strip().lower())
-    if is_exit is None:                       # a direction without a known gate cannot be checked
-        return "", None
+    if direction in NO_DIRECTION or is_exit is None:
+        return "", is_exit
     return direction[:32], is_exit
 
 
@@ -72,3 +73,33 @@ def check_direction(direction: str, is_exit: bool | None, cfg: dict | None = Non
         return None, ""
     right = settings["exit_words" if is_exit else "entry_words"]
     return direction in right, ", ".join(right)
+
+
+# ---------------------------------------------------------------- where the picture was taken
+# Field of the folder (IntakeFolder) -> where it is in the .json file. Shown on every ticket.
+SITE_FIELDS = {"location": 120, "location_id": 32, "entrance": 120, "access_point_id": 32,
+               "camera_ip": 64, "event_time": 32}
+
+
+def read_site(camera_json) -> dict:
+    """Where and when the camera took the pictures, from the content of a folder's .json file:
+
+        location          "Mazaya Center"        the site                     (correction.location)
+        location_id       "173"                  its number                   (correction.location_id)
+        entrance          "5655-Gate3 Entry1"    the gate / area of the site  (correction.entrance_Name)
+        access_point_id   "5655"                 that gate's number           (correction.access_point_id)
+        camera_ip         "192.168.179.11"       the camera                   (correction.anpr.camer_ip)
+        event_time        "2026-11-11 08:01:29"  as the camera wrote it       (correction.event_datetime)
+
+    Every value is text; a value the file does not have is "". No file = all "". """
+    empty = {name: "" for name in SITE_FIELDS}
+    if not isinstance(camera_json, dict):
+        return empty
+    inner = camera_json.get("correction")
+    data = inner if isinstance(inner, dict) else camera_json
+    anpr = data.get("anpr") if isinstance(data.get("anpr"), dict) else {}
+    found = {"location": data.get("location"), "location_id": data.get("location_id"),
+             "entrance": data.get("entrance_Name"), "access_point_id": data.get("access_point_id"),
+             "camera_ip": anpr.get("camer_ip") or anpr.get("camera_ip"), "event_time": data.get("event_datetime")}
+    return {name: (" ".join(str(found[name]).split())[:size] if found[name] not in (None, "") else "")
+            for name, size in SITE_FIELDS.items()}

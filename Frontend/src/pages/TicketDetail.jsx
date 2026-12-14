@@ -37,6 +37,19 @@ export default function TicketDetail() {
       </p>
 
       <section className="panel">
+        <h2>Where it was taken</h2>
+        {data.site.location || data.site.entrance || data.site.camera_ip ? (
+          <dl className="tk-facts tk-facts--row">
+            <div><dt>Location</dt><dd>{data.site.location || "–"}{data.site.location_id && <span className="muted small"> (id {data.site.location_id})</span>}</dd></div>
+            <div><dt>Gate / area</dt><dd>{data.site.entrance || "–"}{data.site.access_point_id && <span className="muted small"> (access point {data.site.access_point_id})</span>}</dd></div>
+            <div><dt>Gate type</dt><dd>{data.site.gate ? (data.site.gate === "exit" ? "Exit" : "Entry") : "–"}</dd></div>
+            <div><dt>Camera</dt><dd>{data.site.camera_ip || "–"}</dd></div>
+            <div><dt>Event time (camera)</dt><dd>{data.site.event_time || "–"}</dd></div>
+          </dl>
+        ) : <p className="muted">The folder's .json file does not say where it was taken.</p>}
+      </section>
+
+      <section className="panel">
         <h2>Who read what</h2>
         <div className="tk-reads">
           <Read title="OCR" plate={data.ocr} empty="No plate found" hint={data.reason || "the best read of all images"} />

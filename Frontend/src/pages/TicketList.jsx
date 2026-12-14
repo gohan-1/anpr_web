@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../api.js";
-import { PlateCell, TYPES, n, typeOf, when } from "../components/TicketParts.jsx";
+import { DirectionNumbers, PlateCell, SiteCell, TYPES, n, typeOf, when } from "../components/TicketParts.jsx";
 
 // One ticket type on its own page: its numbers, its sub-filters, and a table with the columns
 // that matter for that type. A row opens the ticket.
@@ -105,6 +105,8 @@ export default function TicketList() {
         </div>
       )}
 
+      {data?.direction && <DirectionNumbers numbers={data.direction} />}
+
       <section className="panel">
         <div className="tk-filters">
           <div className="tk-subs" role="group" aria-label="Show">
@@ -121,7 +123,7 @@ export default function TicketList() {
           <div className="tk-inputs">
             <label>From<input type="date" value={params.get("from") ?? ""} onChange={(e) => update({ from: e.target.value })} /></label>
             <label>To<input type="date" value={params.get("to") ?? ""} onChange={(e) => update({ to: e.target.value })} /></label>
-            <label>Search<input type="search" placeholder="Plate or folder name" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+            <label>Search<input type="search" placeholder="Plate, folder, location, gate or camera" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
             {filtered && <button type="button" className="btn btn--sm btn--quiet" onClick={() => { setSearch(""); setParams({}, { replace: true }); }}>Clear filters</button>}
           </div>
         </div>
@@ -133,12 +135,13 @@ export default function TicketList() {
             <div className="tablewrap tablewrap--flat">
               <table className="table table--rows">
                 <thead>
-                  <tr><th>Ticket</th>{columns.map(([head, , cls]) => <th key={head} className={cls}>{head}</th>)}<th className="num">Images</th><th>{WHEN[type]}</th></tr>
+                  <tr><th>Ticket</th><th>Location, gate, camera</th>{columns.map(([head, , cls]) => <th key={head} className={cls}>{head}</th>)}<th className="num">Images</th><th>{WHEN[type]}</th></tr>
                 </thead>
                 <tbody>
                   {data.results.map((r) => (
                     <tr key={r.key} className="clickable" onClick={() => navigate(`/tickets/${type}/${r.id}`)}>
                       <td className="small"><Link to={`/tickets/${type}/${r.id}`} onClick={(e) => e.stopPropagation()}>{r.name}</Link></td>
+                      <td><SiteCell site={r.site} /></td>
                       {columns.map(([head, cell, cls]) => <td key={head} className={cls}>{cell(r)}</td>)}
                       <td className="num">{r.images}</td>
                       <td className="small">{when(r.at)}</td>

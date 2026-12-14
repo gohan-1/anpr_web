@@ -204,10 +204,18 @@ class IntakeFolder(models.Model):
     # where the OCR decision sent it: trip / llm / manual / discard / wrong_direction. Kept when the folder
     # moves on (an "llm" folder may be done by now), so "which folders went where" can still be listed.
     ocr_route = models.CharField(max_length=16, blank=True, db_index=True)
-    # from the folder's .json file (correction.direction, correction.is_exit). Both stay empty when the
-    # file has no direction: such a folder is never checked for its direction.
+    # from the folder's .json file (correction.direction, correction.is_exit). direction stays empty when
+    # the file has none: such a folder is never checked for its direction (its gate is still saved).
     direction = models.CharField(max_length=32, blank=True, db_index=True)   # e.g. "reverse", "forward"
     is_exit = models.BooleanField(null=True, blank=True)                     # True = exit gate, False = entry gate
+    # where and when the pictures were taken, also from the .json file (pipeline/direction.py, read_site).
+    # All text, all empty when the file does not say. Shown on every ticket.
+    location = models.CharField(max_length=120, blank=True, db_index=True)   # the site, e.g. "Mazaya Center"
+    location_id = models.CharField(max_length=32, blank=True)
+    entrance = models.CharField(max_length=120, blank=True, db_index=True)   # the gate / area, e.g. "5655-Gate3 Entry1"
+    access_point_id = models.CharField(max_length=32, blank=True)
+    camera_ip = models.CharField(max_length=64, blank=True)
+    event_time = models.CharField(max_length=32, blank=True)                 # as the camera wrote it, e.g. "2026-11-11 08:01:29"
     # OCR result of the folder: the highest-confidence plate any of its images gave
     plate_number = models.CharField(max_length=32, blank=True, db_index=True)
     plate_code = models.CharField(max_length=32, blank=True, db_index=True)

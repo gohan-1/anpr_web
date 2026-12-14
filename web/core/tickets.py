@@ -96,6 +96,13 @@ def _plate(code, number, city, confidence=None) -> dict:
     return {"code": code or "", "number": number or "", "city": city or "", "confidence": confidence}
 
 
+def _site(folder: IntakeFolder) -> dict:
+    """Where and when the pictures were taken, from the folder's .json file. "" = the file does not say."""
+    return {"location": folder.location, "location_id": folder.location_id, "entrance": folder.entrance,
+            "access_point_id": folder.access_point_id, "camera_ip": folder.camera_ip, "event_time": folder.event_time,
+            "direction": folder.direction, "gate": "" if folder.is_exit is None else "exit" if folder.is_exit else "entry"}
+
+
 def _day_start(days_ago: int = 0):
     today = timezone.localdate() - timedelta(days=days_ago)
     return timezone.make_aware(datetime.combine(today, time.min))
@@ -120,6 +127,28 @@ def _numbers(kind: str) -> dict:
                      for key, (label, q) in SUBS[kind].items()]}
 
 
+def direction_numbers() -> dict:
+    """How many folders have a direction in their .json file, and what the check said about them.
+
+        folders             every registered folder
+        with_direction      the file names a direction: these are checked
+        without_direction   the file has none: never checked
+        right, wrong        of those with a direction, once OCR is through
+        waiting             of those with a direction, still being read (not checked yet)
+
+    with_direction = right + wrong + waiting. "right" also counts folders decided while the check
+    was switched off, or before it existed: they have a direction and were not stopped."""
+    folders = IntakeFolder.objects.count()
+    with_direction = IntakeFolder.objects.exclude(direction="")
+    having = with_direction.count()
+    wrong = WrongDirection.objects.count()
+    waiting = with_direction.filter(stage="reading").count()
+    share = lambda part, whole: round(part / whole, 4) if whole else None      # noqa: E731
+    return {"folders": folders, "with_direction": having, "without_direction": folders - having,
+            "right": max(0, having - wrong - waiting), "wrong": wrong, "waiting": waiting,
+            "with_direction_share": share(having, folders), "wrong_share": share(wrong, having)}
+
+
 def overview() -> dict:
     """Every type with its numbers and its last 14 days (Tickets page)."""
     types = []
@@ -128,14 +157,14 @@ def overview() -> dict:
         types.append({"type": kind, "label": label, **_numbers(kind), "daily": _per_day(rows, date_field)})
     folders = IntakeFolder.objects.count()
     in_progress = IntakeFolder.objects.filter(stage__in=("reading", *WAITING_LLM, "needs_trip", "trip_running")).count()
-    return {"folders": folders, "in_progress": in_progress, "types": types}
+    return {"folders": folders, "in_progress": in_progress, "types": types, "direction": direction_numbers()}
 
 
 # ---------------------------------------------------------------- one page of one type
 def _row(kind: str, row) -> dict:
     folder = row if isinstance(row, IntakeFolder) else row.folder
     base = {"id": folder.id, "name": folder.name, "accuracy": folder.accuracy, "images": folder.image_count,
-            "stage": folder.stage, "stage_label": folder.get_stage_display(),
+            "stage": folder.stage, "stage_label": folder.get_stage_display(), "site": _site(folder),
             "ocr": _plate(folder.plate_code, folder.plate_number, folder.plate_city, folder.confidence)}
     if kind == "trip":
         return {**base, "key": f"trip-{row.id}", "at": row.created_at,
@@ -177,7 +206,7 @@ def _parse_day(text: str | None):
 
 def listing(kind: str, sub: str = "", search: str = "", page: int = 1, day_from: str = "", day_to: str = "") -> dict:
     """One page of one ticket type, newest first, with the type's numbers.
-    sub: one of the type's sub-filters. search: part of a folder name or plate number.
+    sub: one of the type's sub-filters. search: part of a folder name, plate number, location, gate or camera.
     day_from / day_to: 2026-12-09, both days included."""
     rows, date_field, to_folder = _rows(kind)
     if sub:
@@ -188,6 +217,8 @@ def listing(kind: str, sub: str = "", search: str = "", page: int = 1, day_from:
         match = Q(**{f"{to_folder}name__icontains": search}) | Q(plate_number__icontains=search)
         if to_folder:                                    # also the plate OCR read, not only the final one
             match |= Q(**{f"{to_folder}plate_number__icontains": search})
+        for field in ("location", "entrance", "camera_ip"):          # where the pictures were taken
+            match |= Q(**{f"{to_folder}{field}__icontains": search})
         rows = rows.filter(match)
     start, end = _parse_day(day_from), _parse_day(day_to)
     if start:
@@ -199,7 +230,8 @@ def listing(kind: str, sub: str = "", search: str = "", page: int = 1, day_from:
     page = min(max(1, page), pages)
     found = rows.order_by(f"-{date_field}", "-id")[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
     return {"type": kind, "label": TYPES[kind], "numbers": _numbers(kind), "count": total, "page": page,
-            "pages": pages, "results": [_row(kind, r) for r in found]}
+            "pages": pages, "results": [_row(kind, r) for r in found],
+            **({"direction": direction_numbers()} if kind == "wrong_direction" else {})}
 
 
 # ---------------------------------------------------------------- one ticket
@@ -251,7 +283,7 @@ def detail(folder_id: int) -> dict:
     timeline.sort(key=lambda e: e["at"])
     return {
         "id": folder.id, "name": folder.name, "path": folder.path, "source": folder.source, "accuracy": folder.accuracy,
-        "stage": folder.stage, "stage_label": folder.get_stage_display(), "types": types,
+        "stage": folder.stage, "stage_label": folder.get_stage_display(), "types": types, "site": _site(folder),
         "route": folder.ocr_route, "reason": folder.route_reason,
         "ocr": _plate(folder.plate_code, folder.plate_number, folder.plate_city, folder.confidence),
         "llm": _plate(folder.llm_plate_code, folder.llm_plate_number, folder.llm_plate_city, folder.llm_confidence),
