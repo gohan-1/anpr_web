@@ -303,6 +303,9 @@ class OcrStageTests(TestCase):
         for i in imgs:
             i.plate_number = ""
         self.assertEqual(decide(imgs, cfg)[:2], ("discard", "No plate found in 3 image(s)"))
+        imgs[2].stage = "failed"           # the API could not answer one image: it may hold the plate
+        self.assertEqual(decide(imgs, cfg)[:2],
+                         ("manual", "No plate found in 2 image(s), and 1 image(s) could not be read by the OCR API"))
         for i in imgs:
             i.stage = "failed"
         self.assertEqual(decide(imgs, cfg)[:2], ("manual", "No image could be read by the OCR API"))
@@ -347,6 +350,17 @@ class OcrStageTests(TestCase):
         general_only = {"plate_": [{"text": "333", "confidance": 94}]}       # the general confidence is never used
         self.assertIsNone(parse_response(general_only)["confidence"])
 
+    def test_city_names_are_written_one_way(self):
+        from pipeline.api_client import normalize_city, parse_response
+        for sent, saved in [("Dubai", "Dubai"), ("DXB", "Dubai"), (" dubai ", "Dubai"), ("Abu Dhabi", "Abu Dhabi"),
+                            ("AUH", "Abu Dhabi"), ("Ras Al Khaimah", "RAK"), ("ras_al_khaimah", "RAK"),
+                            ("Umm Al Quwain", "UAQ"), ("Umm Al Qaiwain", "UAQ"), ("Saudi Arabia", "KSA"),
+                            ("BHR", "Bahrain"), ("Oman", "Oman"), ("Mars  City", "Mars City"), ("", ""), (None, "")]:
+            self.assertEqual(normalize_city(sent), saved, sent)
+        answer = {"plate_": [{"text": "12345", "category": "A", "cityName": "Ras Al Khaimah", "plate_conf": 97}]}
+        self.assertEqual(parse_response(answer)["plate_city"], "RAK")
+        self.assertEqual(answer["plate_"][0]["cityName"], "Ras Al Khaimah")      # PAR's own answer is kept as sent
+
     def test_confidence_limits_must_stay_in_order(self):
         now = stage_queue.settings_of("ocr")           # whatever settings.yaml says today
         over_trip = min(1.0, now["trip_if_confidence_at_least"] + 0.01)
@@ -370,6 +384,33 @@ class OcrStageTests(TestCase):
         self.assertIn("API down", IntakeImage.objects.first().last_error)
         self.assertEqual(IntakeFolder.objects.get().stage, "manual")
         self.assertEqual(Bot.objects.get(name="ocr-t").failed, 6)
+
+    def test_par_status_false_is_retried_and_never_counts_as_no_plate(self):
+        from core.models import OcrCall
+        from pipeline.api_client import STATUS_FALSE_ERROR, no_engine_answered, parse_response
+
+        class Answer:
+            status_code, is_error, text = 200, False, ""
+            def json(self):
+                return {"status": False, "plate_": []}
+
+        for answer, failed in [({"status": False, "plate_": []}, True), ({"status": True, "plate_": []}, False),
+                               ({"plate_": []}, False),                        # no status at all (the mock)
+                               ({"status": False, "plate_": [{"text": "87728", "plate_conf": 96}]}, False)]:
+            self.assertEqual(no_engine_answered(answer, parse_response(answer)), failed, answer)
+        stage_queue.save_settings("ocr", {"max_attempts": 2})
+        bot = ocr_bot()
+        bot.ctx.api_cfg.update(mock=False, api_key="token", url="http://ocr.test/read", timeout_seconds=1,
+                               retries=1, retry_delay_seconds=0)
+        bot.refresh_account = lambda: True
+        with patch("pipeline.api_client.image_to_base64", return_value="abcd"), \
+             patch("pipeline.api_client.httpx.post", return_value=Answer()) as post:
+            bot.run()
+        self.assertEqual(post.call_count, 3 * 2 * 2)                 # 3 images x 2 tries x (1 call + 1 retry)
+        self.assertEqual(IntakeImage.objects.filter(stage="failed").count(), 3)
+        self.assertEqual(OcrCall.objects.filter(ok=False, error=STATUS_FALSE_ERROR).count(), 12)
+        folder = IntakeFolder.objects.get()
+        self.assertEqual((folder.stage, folder.route_reason), ("manual", "No image could be read by the OCR API"))
 
     def test_every_real_api_call_is_saved_as_an_ocr_call(self):
         import httpx

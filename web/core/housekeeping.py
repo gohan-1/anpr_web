@@ -129,6 +129,14 @@ def open_trips() -> tuple[int, int]:
     from .trips import open_and_publish_safely
     return open_and_publish_safely()
 
+def open_verification_logs() -> int:
+    """The verification server's record (core/verification_log.py) of every bot decision of the last
+    look_back_minutes that has none: the safety net for the LLM in PostgreSQL mode and for a bot that
+    could not make it. Does nothing while verification_server.enabled is off. Returns how many."""
+    from .verification_log import open_safely
+    return open_safely()
+
+
 def publish_ready_folders() -> int:
     """OCR in Kafka mode: send folders whose images are all ready to the OCR topic.
     Needed when preprocessing is on, or when the reader scans instead of using Kafka."""

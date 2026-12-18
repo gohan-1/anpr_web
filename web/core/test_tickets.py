@@ -77,6 +77,11 @@ class TicketTests(TestCase):
         self.assertEqual((site["location"], site["entrance"], site["camera_ip"], site["gate"]),
                          ("Mazaya Center", "5655-Gate3 Entry1", "192.168.179.11", "entry"))
         self.assertEqual(tickets.detail(self.sure.id)["site"]["location"], "Mazaya Center")
+        IntakeFolder.objects.filter(pk=self.sure.pk).update(camera_plate_code="R", camera_plate_number="87728",
+                                                            camera_plate_city="Dubai", camera_confidence="100",
+                                                            camera_message="R_CCL_")
+        self.assertEqual(tickets.detail(self.sure.id)["site"]["camera_plate"],          # the site camera's own read
+                         {"code": "R", "number": "87728", "city": "Dubai", "confidence": 1.0, "message": "R_CCL_"})
         self.assertEqual(self.names("trip", search="87729"), ["asked"])            # the final plate
         self.assertEqual(self.names("manual", search="unsu"), ["unsure"])          # the folder name
         today = str(timezone.localdate())

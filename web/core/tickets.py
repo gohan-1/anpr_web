@@ -100,7 +100,19 @@ def _site(folder: IntakeFolder) -> dict:
     """Where and when the pictures were taken, from the folder's .json file. "" = the file does not say."""
     return {"location": folder.location, "location_id": folder.location_id, "entrance": folder.entrance,
             "access_point_id": folder.access_point_id, "camera_ip": folder.camera_ip, "event_time": folder.event_time,
-            "direction": folder.direction, "gate": "" if folder.is_exit is None else "exit" if folder.is_exit else "entry"}
+            "direction": folder.direction, "gate": "" if folder.is_exit is None else "exit" if folder.is_exit else "entry",
+            "camera_plate": {**_plate(folder.camera_plate_code, folder.camera_plate_number, folder.camera_plate_city,
+                                      _camera_confidence(folder.camera_confidence)),
+                             "message": folder.camera_message}}
+
+
+def _camera_confidence(text: str):
+    """The camera writes its confidence as text, 0-100 ("100") or nothing: as 0..1 like our OCR, or None."""
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    return value / 100 if value > 1 else value
 
 
 def _day_start(days_ago: int = 0):

@@ -27,6 +27,44 @@ from pipeline.tracing import traced
 logger = logging.getLogger(__name__)
 
 NO_PLATE = {"plate_number": "", "plate_code": "", "plate_city": "", "confidence": None}
+STATUS_FALSE_ERROR = 'PAR answered "status": false (no engine could answer)'
+
+
+class NoEngineAnswered(RuntimeError):
+    """PAR answered, but with "status": false: none of its engines could read the image."""
+
+
+def no_engine_answered(data, read: dict) -> bool:
+    """True when the answer is PAR's "status": false and it has no plate. Only a real false
+    counts (a missing status is fine, e.g. the mock); a plate in the answer is always kept."""
+    return isinstance(data, dict) and data.get("status") is False and not read["plate_number"]
+
+
+# One name per city, whatever spelling PAR sends ("DXB", "Dubai", "Ras Al Khaimah", "RAK"...).
+# Same names as the C# Image Review Bot (NormalizePlateCity), so both programs write cities alike.
+# Key = the name in capitals without spaces/underscores. Edit here to add a city.
+CITY_NAMES = {
+    "Dubai": ("DXB", "DUBAI"),
+    "Abu Dhabi": ("AUH", "ABUDHABI"),
+    "Sharjah": ("SHJ", "SHARJAH"),
+    "Ajman": ("AJM", "AJMAN"),
+    "RAK": ("RAK", "RASALKHAIMAH"),
+    "UAQ": ("UAQ", "UMMALQUWAIN", "UMMALQAIWAIN"),
+    "Fujairah": ("FUJ", "FUJAIRAH"),
+    "KSA": ("KSA", "SA", "SAUDI", "SAUDIARABIA"),
+    "Bahrain": ("BAH", "BHR", "BAHRAIN", "INBAHRAIN"),
+    "Qatar": ("QAT", "QATAR"),
+    "Oman": ("OMN", "OMAN"),
+    "Kuwait": ("KWT", "KUWAIT"),
+}
+_CITY_BY_KEY = {key: name for name, keys in CITY_NAMES.items() for key in keys}
+
+
+def normalize_city(city) -> str:
+    """PAR's city name as our one fixed name ("Ras Al Khaimah" -> "RAK", "DXB" -> "Dubai").
+    A city not in CITY_NAMES is kept as PAR sent it (spaces trimmed); no city = ""."""
+    city = " ".join(str(city or "").split())
+    return _CITY_BY_KEY.get(city.replace("_", "").replace(" ", "").upper(), city)
 
 
 def _confidence(value) -> float | None:
@@ -62,7 +100,7 @@ def parse_response(data: dict) -> dict:
         best = max(plates, key=lambda p: _plate_confidence(p) or 0)
         return {"plate_number": str(best.get("text") or "").strip(),
                 "plate_code": str(best.get("category") or "").strip(),
-                "plate_city": str(best.get("cityName") or "").strip(),
+                "plate_city": normalize_city(best.get("cityName")),
                 "confidence": _plate_confidence(best)}
     results = [r for r in data.get("results") or [] if isinstance(r, dict) and r.get("plate")]
     if results:
@@ -123,6 +161,14 @@ def recognize(path: Path, cfg: dict, credentials: tuple[str, str] | None = None)
         resp.raise_for_status()
 
     read = parse_response(data)
+    if no_engine_answered(data, read):
+        # PAR's "status": false = no engine could answer (e.g. an outage), NOT "no plate":
+        # raise so it is retried like any other failed call (Plate_Review_Guide.pdf, "status")
+        logger.warning("api call image=%s status=%s seconds=%.2f PAR status false (no engine could answer)",
+                       name, resp.status_code, took)
+        _note(path, data, **common, status_code=resp.status_code, ok=False, duration_ms=int(took * 1000),
+              **NO_PLATE, error=STATUS_FALSE_ERROR)
+        raise NoEngineAnswered(STATUS_FALSE_ERROR)
     logger.info("api call image=%s status=%s seconds=%.2f request_bytes=%d -> code=%s number=%s city=%s confidence=%s",
                 name, resp.status_code, took, len(image), read["plate_code"] or "-", read["plate_number"] or "-",
                 read["plate_city"] or "-", read["confidence"])

@@ -216,6 +216,19 @@ class IntakeFolder(models.Model):
     access_point_id = models.CharField(max_length=32, blank=True)
     camera_ip = models.CharField(max_length=64, blank=True)
     event_time = models.CharField(max_length=32, blank=True)                 # as the camera wrote it, e.g. "2026-11-11 08:01:29"
+    # the site camera's OWN plate read, from the same .json file (correction.anpr; pipeline/direction.py,
+    # read_camera_plate). A second opinion next to our OCR. Saved and shown only; all empty when the file does not say.
+    camera_plate_code = models.CharField(max_length=32, blank=True)          # anpr.category, e.g. "R"
+    camera_plate_number = models.CharField(max_length=32, blank=True)        # anpr.text, e.g. "87728"
+    camera_plate_city = models.CharField(max_length=32, blank=True)          # anpr.country, as one fixed name
+    camera_confidence = models.CharField(max_length=8, blank=True)           # anpr.confidence, often empty
+    camera_message = models.CharField(max_length=120, blank=True)            # anpr.message, e.g. "R_CCL_", "NP_"
+    # the transaction, also from the .json file (pipeline/direction.py, read_transaction): what the verification
+    # server needs to save a decision (VerificationLog). All text, empty when the file does not say.
+    transaction_id = models.CharField(max_length=64, blank=True, db_index=True)   # correction.transactionid
+    trigger_type = models.CharField(max_length=8, blank=True)                     # 0 = ANPR camera, else LPR
+    anpr_focus_backward = models.CharField(max_length=8, blank=True)              # is_anpr_foucs_backward, "0"/"1"
+    lpr_focus_backward = models.CharField(max_length=8, blank=True)               # is_lpr_focus_backward, "0"/"1"
     # OCR result of the folder: the highest-confidence plate any of its images gave
     plate_number = models.CharField(max_length=32, blank=True, db_index=True)
     plate_code = models.CharField(max_length=32, blank=True, db_index=True)
@@ -516,3 +529,54 @@ class TracedFunction(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class VerificationLog(models.Model):
+    """One decision for the verification server (192.168.1.18, `save-verification-log-bot`), in the same
+    format as the C# Image Review Bot sends it (its CorrectionLog). Made by core/verification_log.py when a
+    folder gets a bot decision; the row is saved first, sending comes later (phase 2: not built yet).
+
+        action 1  verified by the bot      our trip (OCR sure, or the LLM sure)
+        action 3  sent to an admin         discard (no plate), wrong direction
+        action 5  sent to a user           manual review (OCR / LLM unsure, API failures)
+
+    A trip a person decided on our Review page is not a bot decision: it gets no row.
+    """
+
+    class Status(models.TextChoices):
+        DRY_RUN = "dry_run", "Dry run (never sent)"
+        WAITING = "waiting", "Waiting to be sent"
+        SENT = "sent", "Sent"
+        FAILED = "failed", "Failed"
+
+    class Kind(models.TextChoices):
+        TRIP = "trip", "Trip"
+        MANUAL = "manual", "Manual review"
+        DISCARD = "discard", "Discarded"
+        WRONG_DIRECTION = "wrong_direction", "Wrong direction"
+
+    folder = models.ForeignKey(IntakeFolder, on_delete=models.CASCADE, related_name="verification_logs")
+    kind = models.CharField(max_length=16, choices=Kind.choices, db_index=True)
+    # what the row was made for: one row per trip, per manual entry, or per discard / wrong-direction decision
+    trip = models.OneToOneField(Trip, null=True, blank=True, on_delete=models.CASCADE, related_name="verification_log")
+    manual_entry = models.OneToOneField(ManualEntry, null=True, blank=True, on_delete=models.CASCADE,
+                                        related_name="verification_log")
+    decided_at = models.DateTimeField(db_index=True)        # discard / wrong direction: the folder's read_at
+    transaction_id = models.CharField(max_length=64, blank=True, db_index=True)
+    action_type = models.PositiveSmallIntegerField(db_index=True)     # 1 / 3 / 5
+    remarks = models.CharField(max_length=500, blank=True)           # UserRemarks
+    record = models.JSONField(default=dict)                          # the whole body, exactly as it will be sent
+    status = models.CharField(max_length=8, choices=Status.choices, db_index=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    # sending (phase 2)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    status_code = models.PositiveSmallIntegerField(null=True, blank=True)
+    answer = models.TextField(blank=True)                            # the server's answer, or the error
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["folder", "kind", "decided_at"], name="verification_once")]
+
+    def __str__(self):
+        return f"{self.folder.name} action {self.action_type} ({self.status})"

@@ -38,7 +38,7 @@ READ_ONLY = env_bool("ANPR_READ_ONLY", default=False)
 # must keep ITS key forever (a new key = bot passwords must be typed in again).
 # Local falls back to the development key; staging/production must set DJANGO_SECRET_KEY.
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or (
-    'django-insecure-i-!+pwez7g2#n1gq*+43_srz)e17!+l!&ggi#wk)d#3#up4m^o' if IS_LOCAL else None)
+    'django-insecure-REMOVED' if IS_LOCAL else None)
 if not SECRET_KEY:
     from django.core.exceptions import ImproperlyConfigured
     raise ImproperlyConfigured(f"DJANGO_SECRET_KEY is missing in envs/.env.{ANPR_ENV}")

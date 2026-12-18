@@ -61,6 +61,8 @@ class Command(BaseCommand):
             opened, announced = housekeeping.open_trips()
             if opened or announced:
                 self.stdout.write(f"Trips: {opened} new row(s), {announced} message(s) sent")
+            if recorded := housekeeping.open_verification_logs():
+                self.stdout.write(f"Verification server: {recorded} new record(s)")
             if docker and (changed := housekeeping.assign_reader_shards(stale)):
                 self.stdout.write(f"Gave {changed} reader bot(s) a new shard")
             if docker and (gone := housekeeping.remove_dead_bots(dead_after)):

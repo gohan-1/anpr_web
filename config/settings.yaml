@@ -145,3 +145,7 @@ kafka:
     manual: anpr.manual         # folders that arrive in manual review (we produce; the reader comes later)
     trip: anpr.trip             # the trip data of every folder that arrives at trip creation (we produce)
 
+verification_server:            # the C# Image Review Bot's server (save-verification-log-bot): see web/core/verification_log.py
+  enabled: false                # or env ANPR_VERIFY_ENABLED=1/0. true = a record (VerificationLog) for every bot decision
+  dry_run: true                 # or env ANPR_VERIFY_DRY_RUN=1/0. true = records are saved, NEVER sent (sending: phase 2)
+  look_back_minutes: 60         # the housekeeper makes missed records only for decisions this recent

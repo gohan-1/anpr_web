@@ -589,6 +589,9 @@ class AdminPagesTests(TestCase):
         result = Folder.objects.create(path="/d/a", name="a")
         Image.objects.create(folder=result, path="/d/a/x.jpg", file_name="x.jpg", sha256="s")
         Job.objects.create(input_path="/d")
+        from .models import VerificationLog
+        VerificationLog.objects.create(folder=f, kind="discard", decided_at=timezone.now(), action_type=3,
+                                       status="dry_run", record={"ActionType": 3})
         for model in django_admin.site._registry:
             if model._meta.app_label != "core":
                 continue

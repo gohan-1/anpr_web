@@ -10,7 +10,7 @@ from typing_extensions import override
 from django.contrib import admin
 
 from .models import (Bot, BotEvent, Folder, Image, IntakeFolder, IntakeImage, Job, OcrCall, StageMinute,
-                     StageSettings)
+                     StageSettings, VerificationLog)
 
 
 # ============================================================================ the assembly line
@@ -155,3 +155,18 @@ class JobAdmin(admin.ModelAdmin):
     """Runs of the old standalone pipeline (pipeline/flows.py); kept for its history."""
     list_display = ("id", "input_path", "status", "folder_count", "started_at", "finished_at")
     list_filter = ("status",)
+
+
+# ============================================================================ verification server (phase 1)
+@admin.register(VerificationLog)
+class VerificationLogAdmin(admin.ModelAdmin):
+    """The records for the verification server (save-verification-log-bot), see core/verification_log.py.
+    Look only: they are made by the bots, and in phase 1 never sent."""
+    list_display = ("folder", "transaction_id", "action_type", "kind", "status", "remarks", "created_at")
+    list_filter = ("status", "action_type", "kind")
+    search_fields = ("folder__name", "transaction_id", "remarks")
+    readonly_fields = [f.name for f in VerificationLog._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+

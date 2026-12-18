@@ -52,6 +52,9 @@ export default function TicketDetail() {
       <section className="panel">
         <h2>Who read what</h2>
         <div className="tk-reads">
+          <Read title="Site camera" plate={data.site.camera_plate?.number ? data.site.camera_plate : null}
+                empty={data.site.camera_plate?.message ? "No plate" : "Not in the .json"}
+                hint={data.site.camera_plate?.message ? `message: ${data.site.camera_plate.message}` : "the camera's own read, before our OCR"} />
           <Read title="OCR" plate={data.ocr} empty="No plate found" hint={data.reason || "the best read of all images"} />
           <Read title="LLM" plate={data.llm} empty={data.llm_calls.length ? "No plate" : "Not asked"}
                 hint={data.llm_calls.length ? `${data.llm_calls.length} request${data.llm_calls.length === 1 ? "" : "s"}` : "OCR did not send it to the LLM"} />

@@ -258,3 +258,45 @@ def test_fill_site_details_fills_old_folders_from_disk():
     call_command("fill_site_details", verbosity=0)
     assert {name: getattr(IntakeFolder.objects.get(name="car_1"), name) for name in SITE} == SITE
     assert IntakeFolder.objects.get(name="car_2").location == ""
+
+
+# ---------------------------------------------------------------- the site camera's own plate read (.json "anpr")
+CAMERA_FILE = {"correction": {"location": "Mazaya Center",
+                              "anpr": {"category": "R", "text": " 87728 ", "country": "Ras Al Khaimah",
+                                       "confidence": "100", "message": "R_CCL_", "camer_ip": "192.168.179.11"}}}
+CAMERA = {"camera_plate_code": "R", "camera_plate_number": "87728", "camera_plate_city": "RAK",
+          "camera_confidence": "100", "camera_message": "R_CCL_"}
+NO_CAMERA = {name: "" for name in CAMERA}
+
+
+def test_read_camera_plate():
+    from pipeline.direction import read_camera_plate
+    assert read_camera_plate(CAMERA_FILE) == CAMERA                           # the city as one fixed name
+    no_plate = {"correction": {"anpr": {"category": "", "text": "", "country": "", "confidence": "", "message": "NP_"}}}
+    assert read_camera_plate(no_plate) == {**NO_CAMERA, "camera_message": "NP_"}
+    assert read_camera_plate({"correction": {"anpr": None}}) == NO_CAMERA
+    assert read_camera_plate(None) == NO_CAMERA and read_camera_plate(["a list"]) == NO_CAMERA
+    assert read_camera_plate({}) == NO_CAMERA
+
+
+def test_scan_saves_the_camera_plate_read_and_fill_does_old_folders():
+    import json
+    (make_folder(LOW, "car_1") / "car_1.json").write_text(json.dumps(CAMERA_FILE))
+    make_folder(LOW, "car_2")                                                 # no .json file
+    scan()
+    saved = {f.name: {name: getattr(f, name) for name in CAMERA} for f in IntakeFolder.objects.all()}
+    assert saved == {"car_1": CAMERA, "car_2": NO_CAMERA}
+    IntakeFolder.objects.update(**NO_CAMERA)                                  # as if registered before the fields existed
+    call_command("fill_site_details", "--camera", verbosity=0)
+    assert {name: getattr(IntakeFolder.objects.get(name="car_1"), name) for name in CAMERA} == CAMERA
+    assert IntakeFolder.objects.get(name="car_2").camera_message == ""
+
+
+def test_read_transaction():
+    from pipeline.direction import read_transaction
+    data = {"correction": {"transactionid": "10011794377906581", "trigger_type": 0,
+                           "is_anpr_foucs_backward": 1, "is_lpr_focus_backward": 0}}
+    assert read_transaction(data) == {"transaction_id": "10011794377906581", "trigger_type": "0",
+                                      "anpr_focus_backward": "1", "lpr_focus_backward": "0"}
+    empty = {"transaction_id": "", "trigger_type": "", "anpr_focus_backward": "", "lpr_focus_backward": ""}
+    assert read_transaction(None) == empty and read_transaction({}) == empty

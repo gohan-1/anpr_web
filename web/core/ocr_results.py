@@ -4,7 +4,8 @@ What happens to a folder once ALL its images are through OCR.
   1. its route is decided from the plates the OCR read (settings.yaml stages.ocr):
        a plate with confidence >= trip_if_confidence_at_least  -> needs_trip (create the trip)
        a plate, but less sure                                  -> needs_llm  (the LLM decides)
-       no plate in any image                                   -> manual     (a person checks)
+       no plate, and some image the API could not read         -> manual     (a person checks)
+       no plate in any image, every image read                 -> discard
   2. its result is saved to Folder / Image, which the Folders and Overview pages show.
 
 This replaces the placeholder routing. With 4 OCR engines later (step 4), only `decide()`
@@ -60,6 +61,10 @@ def _decide(images, cfg: dict) -> tuple[str, str, object]:
     if not read:
         return "manual", "No image could be read by the OCR API", None
     with_plate = [i for i in read if i.plate]
+    failed = [i for i in images if i.stage == "failed"]
+    if not with_plate and failed:          # an image the API could not answer may hold the plate: a person checks
+        return ("manual", f"No plate found in {len(read)} image(s), and {len(failed)} image(s) "
+                          f"could not be read by the OCR API", None)
     if not with_plate:
         return "discard", f"No plate found in {len(read)} image(s)", None
     best = max(with_plate, key=lambda i: i.confidence or 0)
@@ -119,6 +124,8 @@ def finish_folder(folder: IntakeFolder, cfg: dict) -> bool:
     elif to == "needs_trip":             # OCR was sure: save the trip row and announce it
         from .trips import open_and_publish_safely as open_trip
         open_trip([folder.id])
+    from .verification_log import open_safely as record_decision     # the verification server's record
+    record_decision([folder.id])                                      # (switched off: does nothing)
     return True
 
 

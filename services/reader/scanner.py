@@ -30,7 +30,7 @@ from pathlib import Path
 from django.db import IntegrityError, transaction
 
 from core.models import IntakeFolder, IntakeImage
-from pipeline.direction import read_direction, read_site
+from pipeline.direction import read_camera_plate, read_direction, read_site, read_transaction
 from pipeline.tracing import traced
 
 logger = logging.getLogger(__name__)
@@ -164,7 +164,8 @@ def register(info: FolderInfo, source: Source, instance: str, first_stage: str |
             usable = [i for i in info.images if not i.is_duplicate]
             direction, is_exit = read_direction(info.camera_json)     # both empty: the file has no direction
             folder = IntakeFolder.objects.create(
-                direction=direction, is_exit=is_exit, **read_site(info.camera_json),
+                direction=direction, is_exit=is_exit, **read_site(info.camera_json), **read_camera_plate(info.camera_json),
+                **read_transaction(info.camera_json),
                 path=info.path, name=info.name, source=source.name, accuracy=source.accuracy,
                 priority=source.priority, image_count=len(info.images),
                 duplicate_count=len(info.images) - len(usable),

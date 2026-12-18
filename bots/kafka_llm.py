@@ -144,4 +144,6 @@ class KafkaLlmBot(BaseBot):
             open_and_publish_safely([folder.id])
         elif to == "needs_trip":              # the LLM was sure: save the trip row and announce it
             trips.open_and_publish_safely([folder.id])
+        from core.verification_log import open_safely as record_decision     # the verification server's record
+        record_decision([folder.id])
         return to
